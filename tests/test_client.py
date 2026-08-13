@@ -242,6 +242,7 @@ class TestUNHCRClient:
                     "page": 1,
                     "page_size": 50,
                     "footnotes": "false",
+                    "dimensions": "default",
                     "sort": "obs_value:desc",
                     "c[REF_AREA_ADM0]": "SYR"
                 }

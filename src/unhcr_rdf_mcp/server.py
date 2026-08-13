@@ -30,6 +30,7 @@ from .exceptions import (
     UNHCRBaseException,
     UNHCRNotFoundError,
     UNHCRValidationError,
+    UNHCRDataUnavailableError,
 )
 
 logger = logging.getLogger(__name__)
@@ -370,6 +371,7 @@ class UNHCRServer:
         unit: Optional[str] = None,
         dimensions: Optional[str] = None,
         footnotes: bool = False,
+        use_fallback: bool = True,
     ) -> Dict[str, Any]:
         """
         Get data rows for a specific indicator.
@@ -386,6 +388,7 @@ class UNHCRServer:
             unit: Unit key (e.g., "IND.1.TOT")
             dimensions: Dimension projection ("default", "required", or comma-separated list)
             footnotes: Include attribute/annotation columns
+            use_fallback: Whether to use CSV export fallback when data endpoint fails
             
         Returns:
             Paginated data rows with metadata
@@ -394,16 +397,29 @@ class UNHCRServer:
             if self.client is None:
                 self.client = await get_client()
             
-            result = await self.client.get_data(
-                data_series_code=code,
-                page=page,
-                page_size=page_size,
-                sort=sort,
-                time_period=time_period,
-                unit=unit,
-                dimensions=dimensions,
-                footnotes=footnotes,
-            )
+            # Use fallback method if enabled
+            if use_fallback:
+                result = await self.client.get_data_with_fallback(
+                    data_series_code=code,
+                    page=page,
+                    page_size=page_size,
+                    sort=sort,
+                    time_period=time_period,
+                    unit=unit,
+                    dimensions=dimensions,
+                    footnotes=footnotes,
+                )
+            else:
+                result = await self.client.get_data(
+                    data_series_code=code,
+                    page=page,
+                    page_size=page_size,
+                    sort=sort,
+                    time_period=time_period,
+                    unit=unit,
+                    dimensions=dimensions,
+                    footnotes=footnotes,
+                )
             
             logger.info(f"Retrieved {len(result.get('data', []))} data rows for {code}")
             return result
@@ -413,6 +429,14 @@ class UNHCRServer:
                 "error": "Not Found",
                 "message": f"Indicator {code} not found or no data available",
                 "code": code
+            }
+        except UNHCRDataUnavailableError as e:
+            logger.warning(f"Data endpoint unavailable for {code}: {e}")
+            return {
+                "error": "Data Unavailable",
+                "message": f"Data endpoint is temporarily unavailable for indicator {code}. Try using export_indicator_data instead.",
+                "code": code,
+                "suggestion": "Use export_indicator_data to get CSV data as a fallback"
             }
         except UNHCRBaseException as e:
             logger.error(f"Get indicator data failed: {e}")
@@ -452,6 +476,7 @@ class UNHCRServer:
         page: int = 1,
         page_size: int = 20,
         sort: Optional[str] = None,
+        use_fallback: bool = True,
     ) -> Dict[str, Any]:
         """
         Query indicator data with SDMX filters.
@@ -465,6 +490,7 @@ class UNHCRServer:
             page: Page number (1-indexed)
             page_size: Rows per page (max 100)
             sort: Sort fields
+            use_fallback: Whether to use CSV export fallback when data endpoint fails
             
         Returns:
             Filtered data rows
@@ -480,13 +506,23 @@ class UNHCRServer:
             if self.client is None:
                 self.client = await get_client()
             
-            result = await self.client.get_data(
-                data_series_code=code,
-                page=page,
-                page_size=page_size,
-                sort=sort,
-                c=filters,
-            )
+            # Use fallback method if enabled
+            if use_fallback:
+                result = await self.client.get_data_with_fallback(
+                    data_series_code=code,
+                    page=page,
+                    page_size=page_size,
+                    sort=sort,
+                    c=filters,
+                )
+            else:
+                result = await self.client.get_data(
+                    data_series_code=code,
+                    page=page,
+                    page_size=page_size,
+                    sort=sort,
+                    c=filters,
+                )
             
             return result
             
@@ -495,6 +531,14 @@ class UNHCRServer:
                 "error": "Not Found",
                 "message": f"Indicator {code} not found",
                 "code": code
+            }
+        except UNHCRDataUnavailableError as e:
+            logger.warning(f"Data endpoint unavailable for {code}: {e}")
+            return {
+                "error": "Data Unavailable",
+                "message": f"Data endpoint is temporarily unavailable for indicator {code}. Try using export_indicator_data instead.",
+                "code": code,
+                "suggestion": "Use export_indicator_data to get CSV data as a fallback"
             }
         except UNHCRBaseException as e:
             logger.error(f"Query indicator failed: {e}")
@@ -690,6 +734,13 @@ class UNHCRServer:
             return json.dumps({
                 "error": "Not Found",
                 "message": f"Indicator {code} not found"
+            })
+        except UNHCRDataUnavailableError as e:
+            logger.warning(f"Data endpoint unavailable for {code}: {e}")
+            return json.dumps({
+                "error": "Data Unavailable",
+                "message": f"Data endpoint is temporarily unavailable for indicator {code}. Try using export_indicator_data instead.",
+                "suggestion": "Use export_indicator_data to get CSV data as a fallback"
             })
         except UNHCRBaseException as e:
             logger.error(f"Get indicator resource failed: {e}")

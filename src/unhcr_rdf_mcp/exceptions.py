@@ -95,6 +95,11 @@ class DataProcessingError(UNHCRBaseException):
     pass
 
 
+class UNHCRDataUnavailableError(UNHCRBaseException):
+    """Data endpoint is temporarily unavailable, but metadata and exports may still work."""
+    pass
+
+
 # HTTP status code to exception mapping
 HTTP_EXCEPTIONS = {
     400: UNHCRValidationError,

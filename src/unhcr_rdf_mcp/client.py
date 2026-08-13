@@ -8,6 +8,8 @@ with proper error handling, rate limiting, and caching.
 import asyncio
 import json
 import logging
+import csv
+from io import StringIO
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional, Union
 from urllib.parse import urlencode, urljoin
@@ -29,6 +31,8 @@ from .exceptions import (
     UNHCRTimeoutError,
     UNHCRNotFoundError,
     UNHCRValidationError,
+    UNHCRServerError,
+    UNHCRDataUnavailableError,
 )
 
 logger = logging.getLogger(__name__)
@@ -239,7 +243,13 @@ class UNHCRClient:
                         # Check for server errors
                         if response.status >= 500:
                             error_text = await response.text()
-                            raise UNHCRAPIError(
+                            # Special handling for data endpoints that might be temporarily unavailable
+                            if "/data/" in url and "INTERNAL_ERROR" in error_text:
+                                raise UNHCRDataUnavailableError(
+                                    f"Data endpoint temporarily unavailable: {error_text}",
+                                    status_code=response.status,
+                                )
+                            raise UNHCRServerError(
                                 f"Server error {response.status}: {error_text}",
                                 status_code=response.status,
                             )
@@ -353,6 +363,8 @@ class UNHCRClient:
             "page": page,
             "page_size": page_size,
             "footnotes": str(footnotes).lower(),
+            # API requires dimensions parameter to be set to 'default' or 'required'
+            "dimensions": dimensions or "default",
         }
         
         if sort:
@@ -361,8 +373,6 @@ class UNHCRClient:
             params["time_period"] = time_period
         if unit:
             params["unit"] = unit
-        if dimensions:
-            params["dimensions"] = dimensions
         if c:
             # Convert dict to SDMX format
             for key, value in c.items():
@@ -374,6 +384,108 @@ class UNHCRClient:
         """Export data as CSV."""
         result = await self.get(f"data/export/{data_series_code}")
         return result.get("data", "")
+    
+    def _parse_csv_to_dicts(self, csv_data: str, limit: int = 100) -> List[Dict[str, Any]]:
+        """Parse CSV data into a list of dictionaries."""
+        if not csv_data or not csv_data.strip():
+            return []
+        
+        try:
+            # Use StringIO to read CSV data
+            csv_file = StringIO(csv_data)
+            reader = csv.DictReader(csv_file)
+            
+            # Convert rows to dictionaries and limit the number
+            rows = []
+            for i, row in enumerate(reader):
+                if i >= limit:
+                    break
+                # Convert empty strings to None for cleaner output
+                clean_row = {k: v if v != '' else None for k, v in row.items()}
+                rows.append(clean_row)
+            
+            return rows
+        except Exception as e:
+            logger.warning(f"Failed to parse CSV data: {e}")
+            return []
+    
+    async def get_data_with_fallback(
+        self,
+        data_series_code: str,
+        page: int = 1,
+        page_size: int = 20,
+        sort: Optional[str] = None,
+        time_period: Optional[str] = None,
+        unit: Optional[str] = None,
+        dimensions: Optional[str] = None,
+        footnotes: bool = False,
+        c: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Get data for a specific indicator with fallback to CSV export.
+        
+        This method first tries the standard data endpoint, and if it fails
+        with a server error, it falls back to the export endpoint and parses
+        the CSV data into a structured format.
+        """
+        try:
+            # Try the standard data endpoint first
+            return await self.get_data(
+                data_series_code=data_series_code,
+                page=page,
+                page_size=page_size,
+                sort=sort,
+                time_period=time_period,
+                unit=unit,
+                dimensions=dimensions,
+                footnotes=footnotes,
+                c=c,
+            )
+        except UNHCRDataUnavailableError:
+            # Fall back to CSV export
+            logger.info(f"Falling back to CSV export for {data_series_code}")
+            try:
+                csv_data = await self.get_data_export(data_series_code)
+                if csv_data:
+                    # Parse CSV and return structured data
+                    rows = self._parse_csv_to_dicts(csv_data, page_size)
+                    return {
+                        "query": {
+                            "data_series_code": data_series_code,
+                            "page": page,
+                            "page_size": len(rows),
+                            "fallback": True,
+                            "source": "csv_export"
+                        },
+                        "data": rows,
+                        "total": len(rows),
+                        "pagination": {
+                            "page": page,
+                            "page_size": len(rows),
+                            "total_rows": len(rows),
+                            "total_pages": 1
+                        },
+                        "fallback_used": True,
+                        "warning": "Data retrieved from CSV export as fallback. Some filtering options may not be applied."
+                    }
+                else:
+                    return {
+                        "query": {"data_series_code": data_series_code},
+                        "data": [],
+                        "total": 0,
+                        "error": "No data available",
+                        "fallback_used": True
+                    }
+            except Exception as e:
+                logger.error(f"Fallback to CSV export failed for {data_series_code}: {e}")
+                return {
+                    "query": {"data_series_code": data_series_code},
+                    "data": [],
+                    "total": 0,
+                    "error": f"Data endpoint and fallback both failed: {e}",
+                    "fallback_used": True,
+                    "fallback_failed": True
+                }
     
     async def get_constraints(self, data_series_code: str) -> Dict[str, Any]:
         """Get available constraints for an indicator."""
