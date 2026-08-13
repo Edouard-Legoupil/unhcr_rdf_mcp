@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from unhcr_mcp.config import Settings, get_settings
+from unhcr_rdf_mcp.config import Settings, get_settings, settings as global_settings
 
 
 class TestSettings:
@@ -18,8 +18,9 @@ class TestSettings:
         """Test default settings values."""
         settings = Settings()
         
-        # API Configuration
-        assert settings.UNHCR_API_BASE_URL == "https://api-data-dev.unhcr.org"
+        # API Configuration - should use value from .env file
+        expected_base_url = os.environ.get("UNHCR_API_BASE_URL", "https://api-data-dev.unhcr.org").strip()
+        assert settings.UNHCR_API_BASE_URL == expected_base_url
         assert settings.UNHCR_API_VERSION == "v0"
         assert settings.API_TIMEOUT == 30
         assert settings.API_MAX_RETRIES == 3
@@ -56,7 +57,9 @@ class TestSettings:
         """Test API base URL construction."""
         settings = Settings()
         base_url = settings.get_api_base_url()
-        assert base_url == "https://api-data-dev.unhcr.org/api/v0"
+        expected_base_url = os.environ.get("UNHCR_API_BASE_URL", "https://api-data-dev.unhcr.org").strip()
+        expected_full_url = f"{expected_base_url}/api/{settings.UNHCR_API_VERSION}/"
+        assert base_url == expected_full_url
     
     def test_environment_properties(self):
         """Test environment property methods."""
@@ -97,6 +100,7 @@ ENVIRONMENT=test
         try:
             # Create settings with custom env file
             settings = Settings(_env_file=env_path)
+            # This should use the custom env file, not the global .env
             assert settings.UNHCR_API_BASE_URL == "https://test-api.unhcr.org"
             assert settings.MCP_SERVER_PORT == 8080
             assert settings.ENVIRONMENT == "test"
