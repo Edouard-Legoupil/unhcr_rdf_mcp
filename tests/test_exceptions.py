@@ -4,7 +4,7 @@ Tests for custom exceptions.
 
 import pytest
 
-from unhcr_mcp.exceptions import (
+from unhcr_rdf_mcp.exceptions import (
     UNHCRBaseException,
     UNHCRAPIError,
     UNHCRTimeoutError,

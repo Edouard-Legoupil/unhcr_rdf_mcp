@@ -1,4 +1,4 @@
-# Azure Functions Dockerfile for UNHCR MCP Server
+# Azure Functions Dockerfile for UNHCR RDF MCP Server
 # Based on the official Azure Functions Python image
 
 FROM mcr.microsoft.com/azure-functions/python:4.0-python3.11

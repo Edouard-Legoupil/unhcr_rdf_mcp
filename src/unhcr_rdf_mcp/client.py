@@ -325,15 +325,15 @@ class UNHCRClient:
         if framework:
             params["framework"] = framework
         
-        return await self.get("/catalog", params=params)
+        return await self.get("catalog", params=params)
     
     async def get_metadata(self, data_series_code: str) -> Dict[str, Any]:
         """Get metadata for a specific indicator."""
-        return await self.get(f"/metadata/{data_series_code}")
+        return await self.get(f"metadata/{data_series_code}")
     
     async def get_metadata_export(self, data_series_code: str, format: str = "csv") -> str:
         """Export metadata as CSV."""
-        result = await self.get(f"/metadata/export/{data_series_code}", params={"format": format})
+        result = await self.get(f"metadata/export/{data_series_code}", params={"format": format})
         return result.get("data", "")
     
     async def get_data(
@@ -368,23 +368,23 @@ class UNHCRClient:
             for key, value in c.items():
                 params[f"c[{key}]"] = value
         
-        return await self.get(f"/data/{data_series_code}", params=params)
+        return await self.get(f"data/{data_series_code}", params=params)
     
     async def get_data_export(self, data_series_code: str) -> str:
         """Export data as CSV."""
-        result = await self.get(f"/data/export/{data_series_code}")
+        result = await self.get(f"data/export/{data_series_code}")
         return result.get("data", "")
     
     async def get_constraints(self, data_series_code: str) -> Dict[str, Any]:
         """Get available constraints for an indicator."""
-        return await self.get(f"/constraints/{data_series_code}")
+        return await self.get(f"constraints/{data_series_code}")
     
     async def get_health(self, detail: Optional[str] = None) -> Dict[str, Any]:
         """Get health status of the API."""
         params = {}
         if detail:
             params["detail"] = detail
-        return await self.get("/health", params=params)
+        return await self.get("health", params=params)
 
 
 # Global client instance

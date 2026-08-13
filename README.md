@@ -22,7 +22,7 @@ This server provides a FastMCP-based interface that exposes UNHCR refugee indica
 
 ```bash
 # Clone the repository
-git clone https://github.com/example/unhcr-mcp-server.git
+git clone https://github.com/edouard-legoupil/unhcr-rdf-mcp-server.git
 cd unhcr-mcp-server
 
 # Create virtual environment
@@ -55,22 +55,22 @@ Edit `.env` to configure:
 
 ```bash
 # Run the server
-python -m unhcr_mcp.main run
+python -m unhcr_rdf_mcp.main run
 
 # Run with custom port
-python -m unhcr_mcp.main run --port 8080
+python -m unhcr_rdf_mcp.main run --port 8080
 
 # Run with hot reload (development)
-python -m unhcr_mcp.main run --reload
+python -m unhcr_rdf_mcp.main run --reload
 
 # Test connection to UNHCR API
-python -m unhcr_mcp.main test-connection
+python -m unhcr_rdf_mcp.main test-connection
 
 # List available tools
-python -m unhcr_mcp.main list-tools
+python -m unhcr_rdf_mcp.main list-tools
 
 # Show server information
-python -m unhcr_mcp.main info
+python -m unhcr_rdf_mcp.main info
 ```
 
 ### Using with MCP Client
@@ -125,8 +125,8 @@ The MCP server provides access to all UNHCR Refugee Data Portal API endpoints:
 ### Python Client Usage
 
 ```python
-from unhcr_mcp import app, settings
-from unhcr_mcp.client import UNHCRClient
+from unhcr_rdf_mcp import app, settings
+from unhcr_rdf_mcp.client import UNHCRClient
 
 # Use the MCP server
 async def example_usage():
@@ -159,7 +159,7 @@ async def example_usage():
 
 ```python
 import asyncio
-from unhcr_mcp.client import UNHCRClient
+from unhcr_rdf_mcp.client import UNHCRClient
 
 async def direct_client_example():
     async with UNHCRClient() as client:
@@ -245,7 +245,7 @@ The server provides comprehensive error handling with custom exceptions:
 pytest
 
 # Run with coverage
-pytest --cov=src/unhcr_mcp --cov-report=html
+pytest --cov=src/unhcr_rdf_mcp --cov-report=html
 
 # Run specific test file
 pytest tests/test_config.py
@@ -258,21 +258,21 @@ pytest -v
 
 ```bash
 # Format code with black
-black src/unhcr_mcp tests
+black src/unhcr_rdf_mcp tests
 
 # Lint with ruff
-ruff check src/unhcr_mcp tests
+ruff check src/unhcr_rdf_mcp tests
 
 # Type checking with mypy
-mypy src/unhcr_mcp
+mypy src/unhcr_rdf_mcp
 ```
 
 ### Project Structure
 
 ```
-unhcr-mcp-server/
+unhcr-redf-mcp-server/
 ├── src/
-│   └── unhcr_mcp/
+│   └── unhcr_rdf_mcp/
 │       ├── __init__.py
 │       ├── config.py         # Configuration management
 │       ├── models.py          # Data models
@@ -309,14 +309,14 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-CMD ["python", "-m", "unhcr_mcp.main", "run", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "unhcr_rdf_mcp.main", "run", "--host", "0.0.0.0", "--port", "8000"]
 ```
 
 Build and run:
 
 ```bash
-docker build -t unhcr-mcp-server .
-docker run -p 8000:8000 unhcr-mcp-server
+docker build -t unhcr-rdf-mcp-server .
+docker run -p 8000:8000 unhcr-rdf-mcp-server
 ```
 
 ### Production Configuration
@@ -345,7 +345,6 @@ MIT License - see [LICENSE](LICENSE) file for details.
 
 ## Acknowledgments
 
-- [UNHCR Refugee Data Portal](https://data.unhcr.org/)
 - [Model Context Protocol](https://modelcontextprotocol.io/)
 - [FastMCP](https://github.com/modelcontextprotocol/fastmcp)
 

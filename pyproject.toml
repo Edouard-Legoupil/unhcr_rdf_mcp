@@ -3,14 +3,14 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "unhcr-mcp-server"
+name = "unhcr-rdf-mcp-server"
 version = "1.0.0"
-description = "UNHCR Refugee Data Portal MCP Server"
+description = "UNHCR Refugee Data Finder MCP Server"
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.10"
 authors = [
-    {name = "Edouard", email = "edouard@example.com"}
+    {name = "Edouard Legoupil", email = "legoupil@unhcr.org"}
 ]
 keywords = [
     "mcp",
@@ -62,10 +62,10 @@ dev = [
 unhcr-mcp = "unhcr_mcp.main:main"
 
 [project.urls]
-Homepage = "https://github.com/example/unhcr-mcp-server"
-Documentation = "https://github.com/example/unhcr-mcp-server#readme"
-Repository = "https://github.com/example/unhcr-mcp-server"
-Issues = "https://github.com/example/unhcr-mcp-server/issues"
+Homepage = "https://github.com/edouard-legoupil/unhcr-rdf-mcp-server"
+Documentation = "https://github.com/edouard-legoupil/unhcr-rdf-mcp-server#readme"
+Repository = "https://github.com/edouard-legoupil/unhcr-rdf-mcp-server"
+Issues = "https://github.com/edouard-legoupil/unhcr-rdf-mcp-server/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -14,7 +14,7 @@ if str(src_path) not in sys.path:
     sys.path.insert(0, str(src_path))
 
 # Import the Azure Function App
-from unhcr_mcp.azure.host import app
+from unhcr_rdf_mcp.azure.host import app
 
 # Set Azure-specific configuration
 def configure_azure():

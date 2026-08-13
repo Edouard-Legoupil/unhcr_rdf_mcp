@@ -181,7 +181,7 @@ class TestUNHCRClient:
             
             assert result == mock_response
             mock_get.assert_called_once_with(
-                "/catalog",
+                "catalog",
                 params={
                     "type": "data_series",
                     "page": 1,
@@ -209,7 +209,7 @@ class TestUNHCRClient:
             result = await client.get_metadata("TEST001")
             
             assert result == mock_response
-            mock_get.assert_called_once_with("/metadata/TEST001")
+            mock_get.assert_called_once_with("metadata/TEST001")
     
     @pytest.mark.asyncio
     async def test_data_method(self):
@@ -237,7 +237,7 @@ class TestUNHCRClient:
             
             assert result == mock_response
             mock_get.assert_called_once_with(
-                "/data/TEST001",
+                "data/TEST001",
                 params={
                     "page": 1,
                     "page_size": 50,
@@ -272,7 +272,7 @@ class TestUNHCRClient:
             result = await client.get_constraints("TEST001")
             
             assert result == mock_response
-            mock_get.assert_called_once_with("/constraints/TEST001")
+            mock_get.assert_called_once_with("constraints/TEST001")
     
     @pytest.mark.asyncio
     async def test_health_method(self):
@@ -293,7 +293,7 @@ class TestUNHCRClient:
             result = await client.get_health(detail="indicators")
             
             assert result == mock_response
-            mock_get.assert_called_once_with("/health", params={"detail": "indicators"})
+            mock_get.assert_called_once_with("health", params={"detail": "indicators"})
 
 
 class TestGlobalClient:

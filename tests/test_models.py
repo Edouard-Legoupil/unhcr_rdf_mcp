@@ -5,7 +5,7 @@ Tests for data models.
 import pytest
 from datetime import datetime
 
-from unhcr_mcp.models import (
+from unhcr_rdf_mcp.models import (
     CatalogItem,
     CatalogRequest,
     DataQueryRequest,
