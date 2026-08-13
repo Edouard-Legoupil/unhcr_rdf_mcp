@@ -1,0 +1,534 @@
+# Azure Function App Deployment Guide for UNHCR MCP Server
+
+This guide provides step-by-step instructions for deploying the UNHCR MCP Server as an Azure Function App.
+
+## Prerequisites
+
+- [Azure Account](https://azure.microsoft.com/) with active subscription
+- [Azure CLI](https://docs.microsoft.com/en-us/cli/azure/install-azure-cli) installed
+- [Azure Functions Core Tools](https://docs.microsoft.com/en-us/azure/azure-functions/functions-run-local?tabs=v4%2Cwindows%2Cnodejs%2Cportal%2Cbash) installed
+- [Docker](https://docs.docker.com/get-docker/) (for container deployment)
+- [Python 3.10+](https://www.python.org/downloads/) (for local development)
+
+## Deployment Options
+
+There are two main ways to deploy to Azure Functions:
+
+1. **Direct Deployment** - Deploy Python code directly to Azure Functions
+2. **Container Deployment** - Deploy as a Docker container
+
+## Option 1: Direct Deployment
+
+### Step 1: Create Azure Resources
+
+```bash
+# Login to Azure
+az login
+
+# Set your subscription
+az account set --subscription "Your-Subscription-Name"
+
+# Create a resource group
+az group create --name unhcr-mcp-rg --location eastus
+
+# Create a Storage Account (required for Azure Functions)
+az storage account create --name unhcrmcpstorage --location eastus --resource-group unhcr-mcp-rg --sku Standard_LRS
+
+# Create the Function App
+az functionapp create \
+  --resource-group unhcr-mcp-rg \
+  --consumption-plan-location eastus \
+  --runtime python \
+  --runtime-version 3.11 \
+  --functions-version 4 \
+  --name unhcr-mcp-function \
+  --storage-account unhcrmcpstorage \
+  --os-type Linux
+```
+
+### Step 2: Configure Function App
+
+```bash
+# Set Python path to include src directory
+az functionapp config appsettings set \
+  --name unhcr-mcp-function \
+  --resource-group unhcr-mcp-rg \
+  --settings PYTHONPATH="./src"
+
+# Set environment variables for UNHCR API
+az functionapp config appsettings set \
+  --name unhcr-mcp-function \
+  --resource-group unhcr-mcp-rg \
+  --settings UNHCR_API_BASE_URL="https://api-data-dev.unhcr.org"
+
+az functionapp config appsettings set \
+  --name unhcr-mcp-function \
+  --resource-group unhcr-mcp-rg \
+  --settings ENVIRONMENT="production"
+
+az functionapp config appsettings set \
+  --name unhcr-mcp-function \
+  --resource-group unhcr-mcp-rg \
+  --settings LOG_LEVEL="INFO"
+```
+
+### Step 3: Deploy the Function App
+
+```bash
+# Deploy from current directory
+func azure functionapp publish unhcr-mcp-function --python
+
+# Or deploy with specific settings
+func azure functionapp publish unhcr-mcp-function \
+  --python \
+  --no-build \
+  --force
+```
+
+### Step 4: Test the Deployment
+
+```bash
+# Get the function app URL
+az functionapp show --name unhcr-mcp-function --resource-group unhcr-mcp-rg --query defaultHostName -o tsv
+
+# Test the health endpoint
+curl https://unhcr-mcp-function.azurewebsites.net/api/health
+
+# Test the MCP endpoint
+curl -X POST https://unhcr-mcp-function.azurewebsites.net/api/mcp \
+  -H "Content-Type: application/json" \
+  -d '{"method": "tools/list"}'
+```
+
+## Option 2: Container Deployment
+
+### Step 1: Build the Docker Image
+
+```bash
+# Build the Azure Functions Docker image
+docker build -t unhcr-mcp-azure -f Dockerfile.azure .
+
+# Test locally
+docker run -p 8080:80 unhcr-mcp-azure
+
+# Test the local container
+curl http://localhost:8080/api/health
+```
+
+### Step 2: Push to Azure Container Registry
+
+```bash
+# Create Azure Container Registry
+az acr create --resource-group unhcr-mcp-rg --name unhcrmcpacr --sku Basic
+
+# Login to ACR
+az acr login --name unhcrmcpacr
+
+# Tag and push the image
+docker tag unhcr-mcp-azure unhcrmcpacr.azurecr.io/unhcr-mcp-azure:v1
+
+docker push unhcrmcpacr.azurecr.io/unhcr-mcp-azure:v1
+```
+
+### Step 3: Create Function App with Container
+
+```bash
+# Create a Premium Function App (required for containers)
+az functionapp create \
+  --resource-group unhcr-mcp-rg \
+  --name unhcr-mcp-container \
+  --storage-account unhcrmcpstorage \
+  --runtime custom \
+  --functions-version 4 \
+  --docker-image unhcrmcpacr.azurecr.io/unhcr-mcp-azure:v1 \
+  --docker-registry-server-url unhcrmcpacr.azurecr.io \
+  --docker-registry-server-user <ACR-username> \
+  --docker-registry-server-password <ACR-password>
+```
+
+### Step 4: Configure Container Function App
+
+```bash
+# Set environment variables
+az functionapp config appsettings set \
+  --name unhcr-mcp-container \
+  --resource-group unhcr-mcp-rg \
+  --settings UNHCR_API_BASE_URL="https://api-data-dev.unhcr.org"
+
+az functionapp config appsettings set \
+  --name unhcr-mcp-container \
+  --resource-group unhcr-mcp-rg \
+  --settings ENVIRONMENT="production"
+```
+
+## Configuration Reference
+
+### Required Environment Variables
+
+| Variable | Description | Default | Required |
+|----------|-------------|---------|----------|
+| `UNHCR_API_BASE_URL` | Base URL for UNHCR API | `https://api-data-dev.unhcr.org` | No |
+| `UNHCR_API_VERSION` | API version | `v0` | No |
+| `ENVIRONMENT` | Environment name | `development` | No |
+| `LOG_LEVEL` | Logging level | `INFO` | No |
+| `LOG_FORMAT` | Logging format | `json` | No |
+
+### Optional Environment Variables
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `API_TIMEOUT` | Request timeout in seconds | `30` |
+| `API_MAX_RETRIES` | Maximum retry attempts | `3` |
+| `RATE_LIMIT_REQUESTS` | Requests per period | `100` |
+| `RATE_LIMIT_PERIOD` | Rate limit period in seconds | `60` |
+| `CACHE_ENABLED` | Enable caching | `true` |
+| `CACHE_TTL` | Cache TTL in seconds | `300` |
+| `HTTP_POOL_SIZE` | HTTP connection pool size | `10` |
+| `HTTP_MAX_CONNECTIONS` | Maximum HTTP connections | `100` |
+
+## Azure-Specific Configuration
+
+### Application Insights Integration
+
+```bash
+# Enable Application Insights
+az monitor app-insights create --name unhcr-mcp-insights --resource-group unhcr-mcp-rg --location eastus
+
+# Link to Function App
+az functionapp update \
+  --name unhcr-mcp-function \
+  --resource-group unhcr-mcp-rg \
+  --app-insights unhcr-mcp-insights
+```
+
+### Auto-scaling Configuration
+
+```bash
+# Update consumption plan for better scaling
+az functionapp update \
+  --name unhcr-mcp-function \
+  --resource-group unhcr-mcp-rg \
+  --max-concurrent-requests 200 \
+  --max-concurrent-instances 20
+```
+
+### Key Vault Integration (for API keys)
+
+```bash
+# Create Key Vault
+az keyvault create --name unhcr-mcp-kv --resource-group unhcr-mcp-rg --location eastus
+
+# Store API key in Key Vault
+az keyvault secret set --vault-name unhcr-mcp-kv --name UNHCR-API-KEY --value "your-api-key"
+
+# Grant Function App access to Key Vault
+az keyvault set-policy --name unhcr-mcp-kv --object-id <function-app-identity> --secret-permissions get
+
+# Configure Function App to use Key Vault
+az functionapp config appsettings set \
+  --name unhcr-mcp-function \
+  --resource-group unhcr-mcp-rg \
+  --settings KEYVAULT_URL="https://unhcr-mcp-kv.vault.azure.net/"
+```
+
+## Monitoring and Logging
+
+### View Logs
+
+```bash
+# Stream logs from Function App
+az webapp log tail --name unhcr-mcp-function --resource-group unhcr-mcp-rg
+
+# Download logs
+az webapp log download --name unhcr-mcp-function --resource-group unhcr-mcp-rg
+```
+
+### Application Insights Queries
+
+```kusto
+// Get request count by endpoint
+requests
+| where cloud_RoleName == "unhcr-mcp-function"
+| summarize count() by name
+| order by count_ desc
+
+// Get error rates
+requests
+| where cloud_RoleName == "unhcr-mcp-function"
+| where success == false
+| summarize count() by name, resultCode
+| order by count_ desc
+
+// Get response times
+requests
+| where cloud_RoleName == "unhcr-mcp-function"
+| summarize avg(duration) by name
+| order by avg_duration desc
+```
+
+## CI/CD Pipeline
+
+### GitHub Actions Workflow
+
+Create `.github/workflows/azure-deploy.yml`:
+
+```yaml
+name: Deploy to Azure Functions
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  AZURE_FUNCTIONAPP_NAME: unhcr-mcp-function
+  AZURE_RESOURCE_GROUP: unhcr-mcp-rg
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+    
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements-azure.txt
+    
+    - name: Run tests
+      run: |
+        python -m pytest tests/ -v
+    
+    - name: 'Login via Azure CLI'
+      uses: azure/login@v1
+      with:
+        creds: ${{ secrets.AZURE_CREDENTIALS }}
+    
+    - name: 'Deploy to Azure Functions'
+      uses: Azure/functions-action@v1
+      with:
+        app-name: ${{ env.AZURE_FUNCTIONAPP_NAME }}
+        resource-group: ${{ env.AZURE_RESOURCE_GROUP }}
+        publish-profile: ${{ secrets.AZURE_FUNCTIONAPP_PUBLISH_PROFILE }}
+        python-version: '3.11'
+```
+
+### Azure DevOps Pipeline
+
+```yaml
+trigger:
+- main
+
+variables:
+  azureSubscription: 'Your-Azure-Service-Connection'
+  functionAppName: 'unhcr-mcp-function'
+  resourceGroup: 'unhcr-mcp-rg'
+
+stages:
+- stage: Build
+  jobs:
+  - job: BuildAndTest
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    - task: UsePythonVersion@0
+      inputs:
+        versionSpec: '3.11'
+    
+    - script: |
+        python -m pip install --upgrade pip
+        pip install -r requirements-azure.txt
+      displayName: 'Install dependencies'
+    
+    - script: |
+        python -m pytest tests/ -v
+      displayName: 'Run tests'
+
+- stage: Deploy
+  dependsOn: Build
+  jobs:
+  - job: Deploy
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    - task: AzureFunctionApp@1
+      inputs:
+        azureSubscription: $(azureSubscription)
+        appType: 'functionAppLinux'
+        appName: $(functionAppName)
+        resourceGroup: $(resourceGroup)
+        package: '.'
+        runtime: 'python'
+        runtimeVersion: '3.11'
+        functionsVersion: '4'
+        startUpCommand: 'python -m azure_functions_worker'
+```
+
+## Troubleshooting
+
+### Common Issues
+
+1. **Import Errors**
+   - Ensure `PYTHONPATH` is set to `./src`
+   - Check that all dependencies are in `requirements-azure.txt`
+
+2. **Cold Start Issues**
+   - Consider using Premium Plan for better cold start performance
+   - Set `WEBSITE_MAX_DYNAMIC_APPLICATION_SCALE_OUT` to limit scaling
+
+3. **Timeout Issues**
+   - Increase `functionTimeout` in host.json
+   - Set `FUNCTIONS_EXTENSION_VERSION` to `~4`
+
+4. **Connection Issues**
+   - Check that UNHCR API is accessible from Azure
+   - Test with `curl` from Azure Cloud Shell
+
+### Debugging Tips
+
+```bash
+# Enable detailed logging
+az functionapp config appsettings set \
+  --name unhcr-mcp-function \
+  --resource-group unhcr-mcp-rg \
+  --settings LOG_LEVEL="DEBUG"
+
+# Check function app logs
+az webapp log tail --name unhcr-mcp-function --resource-group unhcr-mcp-rg
+
+# Test locally with Azure Functions Core Tools
+func start
+```
+
+## Security Considerations
+
+### Authentication
+
+```bash
+# Enable authentication for the Function App
+az functionapp auth enable \
+  --name unhcr-mcp-function \
+  --resource-group unhcr-mcp-rg \
+  --action LoginWithAzureActiveDirectory
+
+# Configure allowed token audiences
+az functionapp auth update \
+  --name unhcr-mcp-function \
+  --resource-group unhcr-mcp-rg \
+  --allowed-audiences "https://unhcr-mcp-function.azurewebsites.net"
+```
+
+### Network Security
+
+```bash
+# Restrict access to specific IPs
+az functionapp config access-restriction add \
+  --name unhcr-mcp-function \
+  --resource-group unhcr-mcp-rg \
+  --rule-name "Allow-Office-IP" \
+  --action Allow \
+  --ip-address "123.45.67.89/32" \
+  --priority 100
+
+# Block all other traffic
+az functionapp config access-restriction add \
+  --name unhcr-mcp-function \
+  --resource-group unhcr-mcp-rg \
+  --rule-name "Deny-All" \
+  --action Deny \
+  --ip-address "0.0.0.0/0" \
+  --priority 200
+```
+
+## Performance Optimization
+
+### Caching Configuration
+
+```bash
+# Enable Azure Redis Cache
+az redis create --name unhcr-mcp-redis --resource-group unhcr-mcp-rg --location eastus --sku Basic --vm-size C0
+
+# Configure Function App to use Redis
+az functionapp config appsettings set \
+  --name unhcr-mcp-function \
+  --resource-group unhcr-mcp-rg \
+  --settings REDIS_HOST="unhcr-mcp-redis.redis.cache.windows.net"
+```
+
+### Scale Configuration
+
+```bash
+# Update scale settings for Premium Plan
+az functionapp update \
+  --name unhcr-mcp-function \
+  --resource-group unhcr-mcp-rg \
+  --min-instances 1 \
+  --max-instances 10
+```
+
+## Cost Optimization
+
+### Consumption Plan Settings
+
+```bash
+# Set memory limit
+az functionapp config appsettings set \
+  --name unhcr-mcp-function \
+  --resource-group unhcr-mcp-rg \
+  --settings FUNCTIONS_WORKER_PROCESS_COUNT="1"
+
+# Set timeout (max 10 minutes for Consumption Plan)
+az functionapp config appsettings set \
+  --name unhcr-mcp-function \
+  --resource-group unhcr-mcp-rg \
+  --settings FUNCTIONS_TIMEOUT="00:10:00"
+```
+
+## API Management Integration
+
+### Create API Management Instance
+
+```bash
+# Create API Management
+az apim create --name unhcr-mcp-apim --resource-group unhcr-mcp-rg --location eastus --publisher-name "UNHCR" --publisher-email "admin@unhcr.org" --sku-name Developer
+
+# Import Function App as API
+az apim api import \
+  --name unhcr-mcp-api \
+  --resource-group unhcr-mcp-rg \
+  --service-name unhcr-mcp-apim \
+  --specification-url "https://unhcr-mcp-function.azurewebsites.net/api/swagger.json" \
+  --specification-format OpenApiJson \
+  --backend-url "https://unhcr-mcp-function.azurewebsites.net/api"
+```
+
+## Monitoring Dashboard
+
+Create a custom dashboard in Azure Portal with:
+
+1. **Request Count** - Total requests to the Function App
+2. **Response Time** - Average response time
+3. **Error Rate** - Percentage of failed requests
+4. **Throughput** - Requests per second
+5. **Memory Usage** - Memory consumption
+6. **Execution Time** - Function execution duration
+
+## Support
+
+For issues with Azure deployment:
+- Check [Azure Functions Documentation](https://docs.microsoft.com/en-us/azure/azure-functions/)
+- Use [Azure Functions Troubleshooting Guide](https://docs.microsoft.com/en-us/azure/azure-functions/functions-troubleshoot)
+- Contact Azure Support for platform-specific issues
+
+## Resources
+
+- [Azure Functions Python Documentation](https://docs.microsoft.com/en-us/azure/azure-functions/functions-reference-python)
+- [Azure Functions HTTP Bindings](https://docs.microsoft.com/en-us/azure/azure-functions/functions-bindings-http-webhook)
+- [Azure Functions Deployment](https://docs.microsoft.com/en-us/azure/azure-functions/deployment-zip-push)
+- [Azure Functions Best Practices](https://docs.microsoft.com/en-us/azure/azure-functions/functions-best-practices)

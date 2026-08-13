@@ -1,0 +1,217 @@
+"""
+Tests for Azure Function App integration.
+"""
+
+import pytest
+from unittest.mock import patch, MagicMock, AsyncMock
+import json
+
+# Test if azure-functions is available
+try:
+    import azure.functions as func
+    AZURE_AVAILABLE = True
+except ImportError:
+    AZURE_AVAILABLE = False
+
+
+@pytest.mark.skipif(not AZURE_AVAILABLE, reason="azure-functions not installed")
+class TestAzureIntegration:
+    """Test Azure Function App integration."""
+    
+    def test_azure_imports(self):
+        """Test that Azure imports work."""
+        from unhcr_mcp.azure.host import app, mcp_handler, health_handler, info_handler
+        assert app is not None
+        assert callable(mcp_handler)
+        assert callable(health_handler)
+        assert callable(info_handler)
+    
+    def test_function_app_creation(self):
+        """Test that the Function App is created correctly."""
+        from unhcr_mcp.azure.host import app
+        assert hasattr(app, 'route')
+        assert hasattr(app, 'function_name')
+    
+    @pytest.mark.asyncio
+    async def test_health_handler(self):
+        """Test the health handler."""
+        from unhcr_mcp.azure.host import health_handler
+        
+        # Create a mock request
+        mock_req = MagicMock(spec=func.HttpRequest)
+        mock_req.method = "GET"
+        mock_req.headers = {}
+        mock_req.params = {}
+        mock_req.route_params = {}
+        
+        mock_context = MagicMock(spec=func.Context)
+        
+        # Mock the UNHCR client
+        with patch('unhcr_mcp.azure.host.UNHCRClient') as mock_client_class:
+            mock_client = AsyncMock()
+            mock_client.get_health.return_value = {"status": "healthy"}
+            mock_client_class.return_value.__aenter__ = AsyncMock(return_value=mock_client)
+            mock_client_class.return_value.__aexit__ = AsyncMock(return_value=None)
+            
+            # Mock settings
+            with patch('unhcr_mcp.azure.host.settings') as mock_settings:
+                mock_settings.MCP_SERVER_NAME = "test-server"
+                mock_settings.MCP_SERVER_VERSION = "1.0.0"
+                mock_settings.ENVIRONMENT = "test"
+                mock_settings.get_api_base_url.return_value = "https://test-api.unhcr.org/api/v0"
+                
+                result = await health_handler(mock_req, mock_context)
+                
+                assert result.status_code == 200
+                assert result.mimetype == "application/json"
+                
+                # Parse the response body
+                body = json.loads(result.body)
+                assert body["status"] == "healthy"
+                assert body["server"]["name"] == "test-server"
+    
+    @pytest.mark.asyncio
+    async def test_info_handler(self):
+        """Test the info handler."""
+        from unhcr_mcp.azure.host import info_handler
+        
+        # Create a mock request
+        mock_req = MagicMock(spec=func.HttpRequest)
+        mock_req.method = "GET"
+        mock_req.headers = {}
+        mock_req.params = {}
+        mock_req.route_params = {}
+        
+        mock_context = MagicMock(spec=func.Context)
+        
+        # Mock the server and tools
+        with patch('unhcr_mcp.azure.host.get_mcp_app') as mock_get_app:
+            mock_app = MagicMock()
+            mock_app.list_tools.return_value = []
+            mock_get_app.return_value = mock_app
+            
+            # Mock settings
+            with patch('unhcr_mcp.azure.host.settings') as mock_settings:
+                mock_settings.MCP_SERVER_NAME = "test-server"
+                mock_settings.MCP_SERVER_VERSION = "1.0.0"
+                mock_settings.ENVIRONMENT = "test"
+                mock_settings.get_api_base_url.return_value = "https://test-api.unhcr.org/api/v0"
+                mock_settings.UNHCR_API_VERSION = "v0"
+                
+                result = await info_handler(mock_req, mock_context)
+                
+                assert result.status_code == 200
+                assert result.mimetype == "application/json"
+                
+                # Parse the response body
+                body = json.loads(result.body)
+                assert body["server"]["name"] == "test-server"
+                assert body["api"]["version"] == "v0"
+                assert "tools" in body
+    
+    def test_function_app_routes(self):
+        """Test that all routes are registered."""
+        from unhcr_mcp.azure.host import app
+        
+        # Check that routes are registered
+        # Note: This is a basic test - actual route testing would require more complex setup
+        assert hasattr(app, 'routes') or hasattr(app, '_routes')
+
+
+class TestAzureConfiguration:
+    """Test Azure-specific configuration."""
+    
+    def test_azure_environment_detection(self):
+        """Test Azure environment detection."""
+        import os
+        from unhcr_mcp.function_app import configure_azure
+        
+        # Set Azure environment variable
+        os.environ["AZURE_FUNCTIONS_ENVIRONMENT"] = "Development"
+        
+        configure_azure()
+        
+        # Check that environment is set to production
+        assert os.environ.get("ENVIRONMENT") == "production"
+        
+        # Clean up
+        del os.environ["AZURE_FUNCTIONS_ENVIRONMENT"]
+        if "ENVIRONMENT" in os.environ:
+            del os.environ["ENVIRONMENT"]
+    
+    def test_azure_logging_configuration(self):
+        """Test Azure logging configuration."""
+        import os
+        from unhcr_mcp.function_app import configure_azure
+        
+        # Set custom log settings
+        os.environ["LOG_LEVEL"] = "DEBUG"
+        os.environ["LOG_FORMAT"] = "text"
+        
+        configure_azure()
+        
+        # Check that settings are preserved
+        assert os.environ.get("LOG_LEVEL") == "DEBUG"
+        assert os.environ.get("LOG_FORMAT") == "text"
+        
+        # Clean up
+        del os.environ["LOG_LEVEL"]
+        del os.environ["LOG_FORMAT"]
+
+
+@pytest.mark.skipif(not AZURE_AVAILABLE, reason="azure-functions not installed")
+class TestAzureDependencies:
+    """Test Azure-specific dependencies."""
+    
+    def test_azure_requirements_file(self):
+        """Test that Azure requirements file exists and has correct content."""
+        import os
+        from pathlib import Path
+        
+        req_file = Path(__file__).parent.parent / "requirements-azure.txt"
+        
+        assert req_file.exists()
+        
+        with open(req_file, 'r') as f:
+            content = f.read()
+        
+        # Check for key dependencies
+        assert "azure-functions" in content
+        assert "fastmcp" in content
+        assert "aiohttp" in content
+    
+    def test_azure_dockerfile(self):
+        """Test that Azure Dockerfile exists."""
+        import os
+        from pathlib import Path
+        
+        dockerfile = Path(__file__).parent.parent / "Dockerfile.azure"
+        
+        assert dockerfile.exists()
+        
+        with open(dockerfile, 'r') as f:
+            content = f.read()
+        
+        # Check for Azure-specific configuration
+        assert "azure-functions/python" in content
+        assert "PYTHONPATH" in content
+    
+    def test_azure_host_json(self):
+        """Test that host.json exists."""
+        import os
+        from pathlib import Path
+        
+        host_json = Path(__file__).parent.parent / "host.json"
+        
+        assert host_json.exists()
+        
+        with open(host_json, 'r') as f:
+            content = f.read()
+        
+        # Check for JSON structure
+        import json
+        host_config = json.loads(content)
+        
+        assert "version" in host_config
+        assert "logging" in host_config
+        assert "extensionBundle" in host_config

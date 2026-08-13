@@ -1,0 +1,50 @@
+# Azure Functions Dockerfile for UNHCR MCP Server
+# Based on the official Azure Functions Python image
+
+FROM mcr.microsoft.com/azure-functions/python:4.0-python3.11
+
+# Set environment variables
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# Set working directory
+WORKDIR /home/site/wwwroot
+
+# Copy requirements files
+COPY requirements-azure.txt .
+
+# Install dependencies
+RUN pip install --no-cache-dir -r requirements-azure.txt
+
+# Copy function app entry point
+COPY function_app.py .
+
+# Copy source code
+COPY src/ ./src/
+
+# Copy configuration files
+COPY host.json .
+COPY local.settings.json .
+
+# Set PYTHONPATH to include src directory
+ENV PYTHONPATH=/home/site/wwwroot/src
+
+# Expose port (Azure Functions uses port 80 by default)
+EXPOSE 80
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD curl -f http://localhost:80/health || exit 1
+
+# Azure Functions entry point
+# The Azure Functions runtime will call the function_app module
+ENV AzureWebJobsScriptRoot=/home/site/wwwroot \
+    AzureFunctionsJobHost__Path=/home/site/wwwroot
+
+# Set the function entry point
+ENV AzureFunctionsJobHost__functions=function_app
+
+# Run the Azure Functions host
+CMD ["func", "start"]
