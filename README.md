@@ -22,7 +22,7 @@ This server provides a FastMCP-based interface that exposes UNHCR refugee indica
 
 ```bash
 # Clone the repository
-git clone https://github.com/edouard-legoupil/unhcr-rdf-mcp-server.git
+git clone https://github.com/edouard-legoupil/unhcr_rdf_mcp.git
 cd unhcr-mcp-server
 
 # Create virtual environment
@@ -315,8 +315,8 @@ CMD ["python", "-m", "unhcr_rdf_mcp.main", "run", "--host", "0.0.0.0", "--port",
 Build and run:
 
 ```bash
-docker build -t unhcr-rdf-mcp-server .
-docker run -p 8000:8000 unhcr-rdf-mcp-server
+docker build -t unhcr_rdf_mcp .
+docker run -p 8000:8000 unhcr_rdf_mcp
 ```
 
 ### Production Configuration

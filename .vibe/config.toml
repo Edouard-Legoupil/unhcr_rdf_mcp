@@ -1,0 +1,60 @@
+[[mcp_servers]]
+name = "unhcr-rdf-mcp"
+transport = "stdio"
+command = "python3"
+args = [
+    "mcp_server.py",
+]
+cwd = "/home/edouard/python/unhcr_rdf_mcp"
+disabled_tools = []
+
+[tools.unhcr-rdf-mcp_search_catalog]
+permission = "always"
+
+[tools.unhcr-rdf-mcp_get_catalog_item]
+permission = "always"
+
+[tools.unhcr-rdf-mcp_list_datasets]
+permission = "always"
+
+[tools.unhcr-rdf-mcp_list_topics]
+permission = "always"
+
+[tools.unhcr-rdf-mcp_list_countries]
+permission = "always"
+
+[tools.unhcr-rdf-mcp_list_regions]
+permission = "always"
+
+[tools.unhcr-rdf-mcp_get_indicator_metadata]
+permission = "always"
+
+[tools.unhcr-rdf-mcp_export_indicator_metadata]
+permission = "always"
+
+[tools.unhcr-rdf-mcp_get_indicator_data]
+permission = "always"
+
+[tools.unhcr-rdf-mcp_export_indicator_data]
+permission = "always"
+
+[tools.unhcr-rdf-mcp_query_indicator]
+permission = "always"
+
+[tools.unhcr-rdf-mcp_get_indicator_constraints]
+permission = "always"
+
+[tools.unhcr-rdf-mcp_list_dimension_values]
+permission = "always"
+
+[tools.unhcr-rdf-mcp_health_check]
+permission = "always"
+
+[tools.unhcr-rdf-mcp_get_api_info]
+permission = "always"
+
+[tools.unhcr-rdf-mcp_get_catalog_resource]
+permission = "always"
+
+[tools.unhcr-rdf-mcp_get_indicator_resource]
+permission = "always"
