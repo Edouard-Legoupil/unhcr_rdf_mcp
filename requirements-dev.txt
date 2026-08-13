@@ -1,0 +1,25 @@
+# Development dependencies for UNHCR MCP Server
+
+# Testing
+pytest>=7.0.0
+pytest-asyncio>=0.21.0
+pytest-cov>=4.0.0
+httpx>=0.24.0
+
+# Code quality
+black>=23.0.0
+ruff>=0.1.0
+mypy>=1.0.0
+
+# Logging
+json-logging>=1.0.0
+
+# Environment
+python-dotenv>=1.0.0
+
+# Type checking
+types-aiohttp>=0.0.0
+types-python-dateutil>=2.8.0
+
+# Documentation
+docstring-to-markdown>=0.15.0
