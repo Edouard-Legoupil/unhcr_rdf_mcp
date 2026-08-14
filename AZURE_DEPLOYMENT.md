@@ -29,7 +29,10 @@ When configuring Copilot Studio:
 The following endpoints are available:
 - `GET /api/health` - Health check
 - `GET /api/info` - Server information and tool listing
-- `GET /api/openapi.json` - OpenAPI 3.0 schema for Copilot Studio discovery
+- `GET /api/openapi.json` - OpenAPI 3.0 schema for tool discovery
+- `GET /.well-known/mcp/schema` - **MCP schema discovery** (CRITICAL for Copilot Studio)
+- `GET /.well-known/mcp` - MCP protocol schema
+- `GET /.well-known/openapi.json` - Redirects to OpenAPI schema
 - `POST /api/mcp` - MCP protocol endpoint (Streamable HTTP)
 
 For testing purposes, you can use:
@@ -452,7 +455,24 @@ If Copilot Studio cannot connect to your MCP server:
    - If you see `server: Kestrel` in the response headers, **Python runtime is NOT loaded**
    - **FIX**: Set `FUNCTIONS_WORKER_RUNTIME=python` in Application Settings
    
-0.5. **⚠️ CRITICAL: Verify Streamable HTTP transport configuration**
+0.5. **⚠️ CRITICAL: Verify MCP Schema Discovery Endpoints**
+   - **PRIMARY**: Test MCP schema discovery endpoint:
+     ```bash
+     curl -i -X GET https://<function-app>.azurewebsites.net/.well-known/mcp/schema
+     ```
+     - **EXPECTED**: HTTP 200 with JSON containing "capabilities", "tools", "serverInfo"
+     - **IF FAILS (404)**: MCP schema endpoint not implemented
+     - **FIX**: Ensure `mcp_schema_handler` is implemented in `src/unhcr_rdf_mcp/azure/host.py`
+   
+   - **SECONDARY**: Test MCP protocol schema:
+     ```bash
+     curl -i -X GET https://<function-app>.azurewebsites.net/.well-known/mcp
+     ```
+     - **EXPECTED**: HTTP 200 with JSON-RPC 2.0 schema
+     - **IF FAILS (404)**: MCP protocol schema endpoint not implemented
+     - **FIX**: Ensure `mcp_protocol_handler` is implemented in `src/unhcr_rdf_mcp/azure/host.py`
+
+0.6. **⚠️ CRITICAL: Verify Streamable HTTP transport configuration**
    - Run: `curl -i -X POST https://<function-app>.azurewebsites.net/api/mcp \
      -H "Content-Type: application/json" \
      -d '{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}}}'`

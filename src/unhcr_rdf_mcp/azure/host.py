@@ -430,3 +430,192 @@ async def openapi_handler(req: func.HttpRequest, context: func.Context) -> func.
             mimetype="application/json",
         )
 
+
+@app.function_name(name="mcp_schema")
+@app.route(route=".well-known/mcp/schema", methods=["GET"])
+async def mcp_schema_handler(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
+    """
+    MCP Schema Discovery Endpoint for Copilot Studio.
+    
+    This endpoint implements the MCP schema discovery protocol as specified in:
+    https://github.com/modelcontextprotocol/specification/blob/main/protocol/mcp-schema.md
+    
+    Returns a JSON schema describing the MCP server capabilities.
+    Accessible at /.well-known/mcp/schema
+    """
+    try:
+        mcp_app = get_mcp_app()
+        tools = await mcp_app.list_tools()
+        
+        # Generate MCP-specific schema following the MCP specification
+        schema = {
+            "name": settings.MCP_SERVER_NAME,
+            "version": settings.MCP_SERVER_VERSION,
+            "description": "UNHCR Refugee Data Portal MCP Server - Provides access to UNHCR refugee statistics and indicators",
+            "protocolVersion": "2024-11-05",
+            "capabilities": {
+                "tools": {},
+                "resources": {},
+                "prompts": {}
+            },
+            "serverInfo": {
+                "name": settings.MCP_SERVER_NAME,
+                "version": settings.MCP_SERVER_VERSION,
+                "environment": settings.ENVIRONMENT,
+                "baseUrl": f"https://{os.environ.get('WEBSITE_HOSTNAME', 'localhost')}/api"
+            },
+            "endpoints": {
+                "mcp": "/api/mcp",
+                "health": "/api/health",
+                "info": "/api/info",
+                "openapi": "/api/openapi.json",
+                "schema": "/.well-known/mcp/schema"
+            }
+        }
+        
+        # Add tool capabilities
+        for tool in tools:
+            tool_schema = {
+                "description": tool.description or "",
+                "inputSchema": {}
+            }
+            
+            # Extract input schema from tool parameters
+            if hasattr(tool, 'parameters') and isinstance(tool.parameters, dict):
+                tool_schema["inputSchema"] = tool.parameters
+            
+            schema["capabilities"]["tools"][tool.name] = tool_schema
+        
+        return func.HttpResponse(
+            body=json.dumps(schema, indent=2),
+            status_code=200,
+            mimetype="application/json",
+            headers={
+                "Cache-Control": "public, max-age=3600",
+                "Content-Type": "application/json",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET, OPTIONS",
+                "Access-Control-Max-Age": "86400"
+            }
+        )
+    except Exception as e:
+        logger.error(f"MCP schema generation failed: {e}", exc_info=True)
+        return func.HttpResponse(
+            body=json.dumps({"error": str(e)}),
+            status_code=500,
+            mimetype="application/json",
+            headers={"Access-Control-Allow-Origin": "*"}
+        )
+
+
+@app.function_name(name="mcp_protocol")
+@app.route(route=".well-known/mcp", methods=["GET"])
+async def mcp_protocol_handler(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
+    """
+    MCP Protocol Schema Endpoint.
+    
+    Provides the MCP protocol schema for validation.
+    Accessible at /.well-known/mcp
+    """
+    try:
+        protocol_schema = {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "title": "MCP Protocol Schema",
+            "description": "Model Context Protocol JSON-RPC 2.0 Schema",
+            "type": "object",
+            "properties": {
+                "jsonrpc": {
+                    "type": "string",
+                    "enum": ["2.0"],
+                    "description": "JSON-RPC version"
+                },
+                "id": {
+                    "type": ["integer", "string"],
+                    "description": "Request identifier"
+                },
+                "method": {
+                    "type": "string",
+                    "description": "MCP method name"
+                },
+                "params": {
+                    "type": "object",
+                    "description": "Method parameters",
+                    "additionalProperties": True
+                }
+            },
+            "required": ["jsonrpc", "id", "method"],
+            "additionalProperties": False,
+            "examples": [
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "clientInfo": {"name": "CopilotStudio", "version": "1.0"}
+                    }
+                },
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/list",
+                    "params": {}
+                }
+            ]
+        }
+        
+        return func.HttpResponse(
+            body=json.dumps(protocol_schema, indent=2),
+            status_code=200,
+            mimetype="application/json",
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "Content-Type": "application/json",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET, OPTIONS",
+                "Access-Control-Max-Age": "86400"
+            }
+        )
+    except Exception as e:
+        logger.error(f"MCP protocol schema failed: {e}", exc_info=True)
+        return func.HttpResponse(
+            body=json.dumps({"error": str(e)}),
+            status_code=500,
+            mimetype="application/json",
+            headers={"Access-Control-Allow-Origin": "*"}
+        )
+
+
+@app.function_name(name="well_known_openapi")
+@app.route(route=".well-known/openapi.json", methods=["GET"])
+async def well_known_openapi_handler(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
+    """
+    Well-known OpenAPI Schema Endpoint.
+    
+    Redirects to the main OpenAPI schema.
+    Accessible at /.well-known/openapi.json
+    """
+    try:
+        # Redirect to the main OpenAPI endpoint
+        hostname = os.environ.get('WEBSITE_HOSTNAME', 'localhost')
+        redirect_url = f"https://{hostname}/api/openapi.json"
+        
+        return func.HttpResponse(
+            status_code=302,
+            headers={
+                "Location": redirect_url,
+                "Content-Type": "application/json",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET, OPTIONS"
+            }
+        )
+    except Exception as e:
+        logger.error(f"Well-known OpenAPI redirect failed: {e}", exc_info=True)
+        return func.HttpResponse(
+            body=json.dumps({"error": str(e)}),
+            status_code=500,
+            mimetype="application/json",
+            headers={"Access-Control-Allow-Origin": "*"}
+        )
+

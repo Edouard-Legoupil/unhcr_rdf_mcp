@@ -112,13 +112,13 @@ class UNHCRServer:
     async def search_catalog(
         self,
         ctx: Context,
-        query: str = "",
-        dataset: str = "",
-        topic: str = "",
-        country: str = "",
-        region: str = "",
-        pop_type: str = "",
-        framework: str = "",
+        query: Optional[str] = None,
+        dataset: Optional[str] = None,
+        topic: Optional[str] = None,
+        country: Optional[str] = None,
+        region: Optional[str] = None,
+        pop_type: Optional[str] = None,
+        framework: Optional[str] = None,
         page: int = 1,
         page_size: int = 20,
     ) -> Dict[str, Any]:
@@ -148,15 +148,15 @@ class UNHCRServer:
                 self.client = await get_client()
             
             result = await self.client.get_catalog(
-                q=query if query else None,
+                q=query,
                 page=page,
                 page_size=page_size,
-                dataset=dataset if dataset else None,
-                topic=topic if topic else None,
-                country=country if country else None,
-                region=region if region else None,
-                pop_type=pop_type if pop_type else None,
-                framework=framework if framework else None,
+                dataset=dataset,
+                topic=topic,
+                country=country,
+                region=region,
+                pop_type=pop_type,
+                framework=framework,
             )
             
             logger.info(f"Catalog search returned {len(result.get('data', []))} items")
@@ -366,10 +366,10 @@ class UNHCRServer:
         code: str,
         page: int = 1,
         page_size: int = 20,
-        sort: str = "",
-        time_period: str = "",
-        unit: str = "",
-        dimensions: str = "",
+        sort: Optional[str] = None,
+        time_period: Optional[str] = None,
+        unit: Optional[str] = None,
+        dimensions: Optional[str] = None,
         footnotes: bool = False,
         use_fallback: bool = True,
     ) -> Dict[str, Any]:
@@ -397,10 +397,10 @@ class UNHCRServer:
             if self.client is None:
                 self.client = await get_client()
             
-            sort_val = sort if sort else None
-            tp_val = time_period if time_period else None
-            unit_val = unit if unit else None
-            dims_val = dimensions if dimensions else None
+            sort_val = sort
+            tp_val = time_period
+            unit_val = unit
+            dims_val = dimensions
 
             # Use fallback method if enabled
             if use_fallback:
@@ -477,10 +477,10 @@ class UNHCRServer:
         self,
         ctx: Context,
         code: str,
-        filters_json: str = "",
+        filters_json: Optional[str] = None,
         page: int = 1,
         page_size: int = 20,
-        sort: str = "",
+        sort: Optional[str] = None,
         use_fallback: bool = True,
     ) -> Dict[str, Any]:
         """
@@ -510,7 +510,7 @@ class UNHCRServer:
                     parsed_filters = json.loads(filters_json)
                 except Exception:
                     pass
-            sort_val = sort if sort else None
+            sort_val = sort
 
             # Use fallback method if enabled
             if use_fallback:
@@ -623,7 +623,7 @@ class UNHCRServer:
     
     # ==================== HEALTH & INFO TOOLS ====================
     
-    async def health_check(self, ctx: Context, detail: str = "") -> Dict[str, Any]:
+    async def health_check(self, ctx: Context, detail: Optional[str] = None) -> Dict[str, Any]:
         """
         Check the health status of the UNHCR API.
         
@@ -643,8 +643,7 @@ class UNHCRServer:
             if self.client is None:
                 self.client = await get_client()
             
-            detail_val = detail if detail else None
-            result = await self.client.get_health(detail=detail_val)
+            result = await self.client.get_health(detail=detail)
             return result
             
         except UNHCRBaseException as e:
