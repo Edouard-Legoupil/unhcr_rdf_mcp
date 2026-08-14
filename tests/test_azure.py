@@ -49,15 +49,29 @@ class TestAzureIntegration:
         
         mock_context = MagicMock(spec=func.Context)
         
+    @pytest.mark.asyncio
+    async def test_health_handler(self):
+        """Test the health handler."""
+        from unhcr_rdf_mcp.azure.host import health_handler
+        
+        # Create a mock request
+        mock_req = MagicMock(spec=func.HttpRequest)
+        mock_req.method = "GET"
+        mock_req.headers = {}
+        mock_req.params = {}
+        mock_req.route_params = {}
+        
+        mock_context = MagicMock(spec=func.Context)
+        
         # Mock the UNHCR client
-        with patch('unhcr_mcp.azure.host.UNHCRClient') as mock_client_class:
+        with patch('unhcr_rdf_mcp.azure.host.UNHCRClient') as mock_client_class:
             mock_client = AsyncMock()
             mock_client.get_health.return_value = {"status": "healthy"}
             mock_client_class.return_value.__aenter__ = AsyncMock(return_value=mock_client)
             mock_client_class.return_value.__aexit__ = AsyncMock(return_value=None)
             
             # Mock settings
-            with patch('unhcr_mcp.azure.host.settings') as mock_settings:
+            with patch('unhcr_rdf_mcp.azure.host.settings') as mock_settings:
                 mock_settings.MCP_SERVER_NAME = "test-server"
                 mock_settings.MCP_SERVER_VERSION = "1.0.0"
                 mock_settings.ENVIRONMENT = "test"
@@ -71,7 +85,7 @@ class TestAzureIntegration:
                 assert result.mimetype == "application/json"
                 
                 # Parse the response body
-                body = json.loads(result.body)
+                body = json.loads(result.get_body())
                 assert body["status"] == "healthy"
                 assert body["server"]["name"] == "test-server"
     
@@ -90,13 +104,13 @@ class TestAzureIntegration:
         mock_context = MagicMock(spec=func.Context)
         
         # Mock the server and tools
-        with patch('unhcr_mcp.azure.host.get_mcp_app') as mock_get_app:
-            mock_app = MagicMock()
+        with patch('unhcr_rdf_mcp.azure.host.get_mcp_app') as mock_get_app:
+            mock_app = AsyncMock()
             mock_app.list_tools.return_value = []
             mock_get_app.return_value = mock_app
             
             # Mock settings
-            with patch('unhcr_mcp.azure.host.settings') as mock_settings:
+            with patch('unhcr_rdf_mcp.azure.host.settings') as mock_settings:
                 mock_settings.MCP_SERVER_NAME = "test-server"
                 mock_settings.MCP_SERVER_VERSION = "1.0.0"
                 mock_settings.ENVIRONMENT = "test"
@@ -111,18 +125,48 @@ class TestAzureIntegration:
                 assert result.mimetype == "application/json"
                 
                 # Parse the response body
-                body = json.loads(result.body)
+                body = json.loads(result.get_body())
                 assert body["server"]["name"] == "test-server"
                 assert body["api"]["version"] == "v0"
                 assert "tools" in body
+
+    @pytest.mark.asyncio
+    async def test_mcp_handler_tools_list(self):
+        """Test the main mcp_handler for listing tools via Streamable HTTP."""
+        from unhcr_rdf_mcp.azure.host import mcp_handler
+
+        request_body = json.dumps({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/list",
+            "params": {}
+        }).encode("utf-8")
+
+        mock_req = func.HttpRequest(
+            method="POST",
+            url="http://localhost/api/mcp",
+            headers={"content-type": "application/json", "accept": "application/json"},
+            body=request_body,
+        )
+        mock_context = MagicMock(spec=func.Context)
+
+        result = await mcp_handler(mock_req, mock_context)
+
+        assert result.status_code == 200
+        body = json.loads(result.get_body())
+        assert body["jsonrpc"] == "2.0"
+        assert body["id"] == 1
+        assert "result" in body
+        assert "tools" in body["result"]
     
     def test_function_app_routes(self):
         """Test that all routes are registered."""
         from unhcr_rdf_mcp.azure.host import app
         
-        # Check that routes are registered
-        # Note: This is a basic test - actual route testing would require more complex setup
-        assert hasattr(app, 'routes') or hasattr(app, '_routes')
+        func_names = [f.get_function_name() for f in app.get_functions()]
+        assert "mcp" in func_names
+        assert "health" in func_names
+        assert "info" in func_names
 
 
 @pytest.mark.skipif(not AZURE_AVAILABLE, reason="azure-functions not installed")

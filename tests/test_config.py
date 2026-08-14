@@ -5,6 +5,7 @@ Tests for configuration management.
 import os
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -98,12 +99,12 @@ ENVIRONMENT=test
             env_path = f.name
         
         try:
-            # Create settings with custom env file
-            settings = Settings(_env_file=env_path)
-            # This should use the custom env file, not the global .env
-            assert settings.UNHCR_API_BASE_URL == "https://test-api.unhcr.org"
-            assert settings.MCP_SERVER_PORT == 8080
-            assert settings.ENVIRONMENT == "test"
+            # Create settings with custom env file while clearing system os.environ
+            with patch.dict(os.environ, {}, clear=True):
+                settings = Settings(_env_file=env_path)
+                assert settings.UNHCR_API_BASE_URL == "https://test-api.unhcr.org"
+                assert settings.MCP_SERVER_PORT == 8080
+                assert settings.ENVIRONMENT == "test"
         finally:
             os.unlink(env_path)
 
