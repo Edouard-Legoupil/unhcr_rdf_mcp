@@ -50,6 +50,12 @@ ENV AzureWebJobsScriptRoot=/home/site/wwwroot \
 # Azure Functions will look for the 'app' symbol in this module
 ENV AzureFunctionsJobHost__functions=function_app
 
+# CRITICAL: Set Python as the worker runtime
+# Without this, Azure Functions will run in .NET mode (Kestrel)
+# and Python functions will not be loaded
+ENV FUNCTIONS_WORKER_RUNTIME=python \
+    FUNCTIONS_EXTENSION_VERSION=~4
+
 # Environment variables for production
 ENV ENVIRONMENT=production \
     LOG_LEVEL=INFO \

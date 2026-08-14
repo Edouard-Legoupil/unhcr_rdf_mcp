@@ -73,11 +73,25 @@ az functionapp create \
 
 ### Step 2: Configure Function App
 
+**⚠️ CRITICAL: You MUST set FUNCTIONS_WORKER_RUNTIME to "python" or Azure will run in .NET mode (Kestrel) and your Python functions won't load!**
+
 ```bash
+# Set the runtime to Python (CRITICAL - without this, functions won't load!)
+az functionapp config appsettings set \
+  --name unhcr-rdf-mcp-function \
+  --resource-group mcp \
+  --settings FUNCTIONS_WORKER_RUNTIME="python"
+
+# Set Functions extension version
+az functionapp config appsettings set \
+  --name unhcr-rdf-mcp-function \
+  --resource-group mcp \
+  --settings FUNCTIONS_EXTENSION_VERSION="~4"
+
 # Set Python path to include src directory
 az functionapp config appsettings set \
   --name unhcr-rdf-mcp-function \
-   --resource-group mcp \
+  --resource-group mcp \
   --settings PYTHONPATH="./src"
 
 # Set environment variables for UNHCR API
@@ -432,6 +446,11 @@ func start
 
 If Copilot Studio cannot connect to your MCP server:
 
+0. **⚠️ FIRST: Check if Python runtime is loaded**
+   - Run: `curl -i https://<function-app>.azurewebsites.net/api/health`
+   - If you see `server: Kestrel` in the response headers, **Python runtime is NOT loaded**
+   - **FIX**: Set `FUNCTIONS_WORKER_RUNTIME=python` in Application Settings
+   
 1. **Verify the endpoint URL**
    - The URL must be: `https://<function-app>.azurewebsites.net/api/mcp`
    - NOT `/mcp` alone - Azure Functions v4 adds `/api` prefix automatically
