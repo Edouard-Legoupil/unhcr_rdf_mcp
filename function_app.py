@@ -2,6 +2,11 @@
 Azure Function App entry point for UNHCR MCP Server.
 
 This is the main entry point for the Azure Function App that runs the UNHCR MCP server.
+The Function App is configured to expose the MCP server via Streamable HTTP transport
+at the /mcp endpoint (which becomes /api/mcp in Azure Functions v4).
+
+Copilot Studio should be configured to connect to:
+https://<function-app-name>.azurewebsites.net/api/mcp
 """
 
 import os
@@ -32,8 +37,30 @@ def configure_azure():
 configure_azure()
 
 # Export the Function App for Azure Functions
-# This is the entry point that Azure Functions will use
+# Azure Functions will automatically load this 'app' symbol from the module
+# The app contains the following HTTP endpoints:
+# - /api/mcp - MCP server endpoint (Streamable HTTP transport)
+# - /api/health - Health check endpoint
+# - /api/info - Server information and tool listing
+
+# For local testing with Azure Functions Core Tools
 if __name__ == "__main__":
-    # For local testing
+    # When running locally via 'func start', Azure Functions will handle the execution
+    # This block is only for direct Python execution (not through func CLI)
     import uvicorn
-    uvicorn.run(app.http_app, host="0.0.0.0", port=8000)
+    from unhcr_rdf_mcp.azure.host import get_mcp_app
+    
+    mcp_app = get_mcp_app()
+    http_app = mcp_app.http_app(
+        transport="streamable-http",
+        path="/mcp",
+        stateless_http=True,
+        json_response=True
+    )
+    
+    print("Starting UNHCR MCP Server for local testing...")
+    print("MCP endpoint: http://localhost:8000/mcp")
+    print("Health endpoint: http://localhost:8000/health")
+    print("Info endpoint: http://localhost:8000/info")
+    
+    uvicorn.run(http_app, host="0.0.0.0", port=8000)

@@ -1,8 +1,11 @@
 """
 Azure Functions host for UNHCR MCP Server.
 
-This module provides a simpler approach to run the UNHCR MCP server
-as an Azure Function App using the FastMCP HTTP protocol.
+This module provides a production-ready Azure Function App that exposes
+the UNHCR MCP server with Streamable HTTP transport for Copilot Studio integration.
+
+The MCP endpoint is exposed at /mcp (which becomes /api/mcp in Azure Functions v4).
+Copilot Studio requires Streamable HTTP transport, which is fully supported.
 """
 
 import logging
@@ -29,6 +32,8 @@ def get_mcp_app():
 
 
 # Create the Azure Function App
+# Note: In Azure Functions v4 Python, HTTP functions are automatically prefixed with /api
+# So our /mcp route becomes /api/mcp, which is the standard Azure Functions behavior
 app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 
 
@@ -36,10 +41,14 @@ app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 @app.route(route="mcp/{*path:path}", methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"])
 async def mcp_handler(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
     """
-    Main MCP HTTP handler.
+    Main MCP HTTP handler for Streamable HTTP transport.
     
     This endpoint handles all MCP protocol requests and routes them to the
-    FastMCP server. It supports the complete MCP HTTP protocol.
+    FastMCP server. It supports the complete MCP protocol over Streamable HTTP,
+    which is required by Copilot Studio.
+    
+    The endpoint path is /mcp, which Azure Functions v4 automatically exposes as /api/mcp.
+    Copilot Studio should be configured to connect to: https://<function-app>.azurewebsites.net/api/mcp
     
     Args:
         req: Azure Functions HTTP request
@@ -49,9 +58,19 @@ async def mcp_handler(req: func.HttpRequest, context: func.Context) -> func.Http
         HTTP response from the MCP server
     """
     try:
+        # Get the FastMCP app
         mcp_app = get_mcp_app()
         
-        # Get request details
+        # Get the Starlette HTTP app from FastMCP with streamable-http transport
+        # FastMCP automatically uses /mcp as the path for streamable-http
+        http_app = mcp_app.http_app(
+            transport="streamable-http",
+            path="/mcp",
+            stateless_http=True,
+            json_response=True
+        )
+        
+        # Convert Azure Functions request to ASGI scope
         method = req.method
         path = req.route_params.get("path", "")
         query_string = req.params
@@ -59,12 +78,14 @@ async def mcp_handler(req: func.HttpRequest, context: func.Context) -> func.Http
         body = req.get_body()
         
         # Convert body to string if present
-        body_content = body.decode('utf-8') if body else None
+        body_content = body.decode('utf-8') if body else ""
         
-        # Convert headers to lowercase with underscores (ASGI format)
+        # Convert headers to ASGI format (lowercase, byte strings)
         asgi_headers = []
         for key, value in headers.items():
-            asgi_headers.append((key.lower().encode('utf-8'), value.encode('utf-8')))
+            # Filter out Azure Functions specific headers
+            if not key.startswith("x-azure-") and key.lower() != "host":
+                asgi_headers.append((key.lower().encode('utf-8'), value.encode('utf-8')))
         
         # Create ASGI scope
         scope = {
@@ -73,12 +94,12 @@ async def mcp_handler(req: func.HttpRequest, context: func.Context) -> func.Http
             "http_version": "1.1",
             "method": method,
             "scheme": "https",
-            "path": f"/{path}" if path else "/",
+            "path": f"/{path}" if path else "/mcp",
             "query_string": query_string.encode('utf-8') if query_string else b"",
-            "raw_path": f"/{path}".encode('utf-8') if path else b"/",
+            "raw_path": f"/{path}".encode('utf-8') if path else b"/mcp",
             "headers": asgi_headers,
-            "server": ("localhost", 8000),
-            "client": ("127.0.0.1", 12345),
+            "server": ("0.0.0.0", 443),
+            "client": (req.headers.get("x-forwarded-for", "127.0.0.1"), 0),
             "extensions": {},
         }
         
@@ -106,55 +127,55 @@ async def mcp_handler(req: func.HttpRequest, context: func.Context) -> func.Http
         # Execute the ASGI app
         async def run_asgi():
             try:
-                await mcp_app.http_app(scope, receive, send)
+                await http_app(scope, receive, send)
                 
                 # Get response from send channel
+                status = 500
+                response_headers = {}
+                response_body = b""
+                
                 while send:
                     message = send.popleft()
                     if message["type"] == "http.response.start":
                         status = message["status"]
-                        response_headers = {}
                         for key, value in message.get("headers", []):
                             response_headers[key.decode('utf-8')] = value.decode('utf-8')
                         
-                        response_body = b""
-                        more_body = True
-                        
-                        while more_body and send:
-                            body_message = send.popleft()
-                            if body_message["type"] == "http.response.body":
-                                response_body += body_message.get("body", b"")
-                                more_body = body_message.get("more_body", False)
-                        
-                        return func.HttpResponse(
-                            body=response_body.decode('utf-8') if response_body else "",
-                            status_code=status,
-                            headers=response_headers,
-                            mimetype=response_headers.get("content-type", "application/json")
-                        )
+                        # Continue to get body
+                        continue
+                    
+                    if message["type"] == "http.response.body":
+                        response_body += message.get("body", b"")
+                        if not message.get("more_body", False):
+                            break
+                
+                # Handle empty response
+                if not response_headers.get("content-type"):
+                    response_headers["content-type"] = "application/json"
                 
                 return func.HttpResponse(
-                    body="No response from MCP server",
-                    status_code=500,
-                    mimetype="text/plain"
+                    body=response_body.decode('utf-8') if response_body else "",
+                    status_code=status,
+                    headers=response_headers,
+                    mimetype=response_headers.get("content-type", "application/json")
                 )
                 
             except Exception as e:
-                logger.error(f"ASGI execution error: {e}")
+                logger.error(f"ASGI execution error: {e}", exc_info=True)
                 return func.HttpResponse(
-                    body=str(e),
+                    body={"error": "Internal Server Error", "message": str(e)},
                     status_code=500,
-                    mimetype="text/plain"
+                    mimetype="application/json"
                 )
         
         return await run_asgi()
         
     except Exception as e:
-        logger.error(f"Error in MCP handler: {e}")
+        logger.error(f"Error in MCP handler: {e}", exc_info=True)
         return func.HttpResponse(
-            body=str(e),
+            body={"error": "Internal Server Error", "message": str(e)},
             status_code=500,
-            mimetype="text/plain"
+            mimetype="application/json"
         )
 
 
@@ -165,6 +186,7 @@ async def health_handler(req: func.HttpRequest, context: func.Context) -> func.H
     Health check endpoint.
     
     Returns the health status of the MCP server and UNHCR API.
+    Accessible at /api/health
     """
     try:
         from ..client import UNHCRClient
@@ -183,12 +205,18 @@ async def health_handler(req: func.HttpRequest, context: func.Context) -> func.H
                 "api": {
                     "base_url": settings.get_api_base_url(),
                     "status": health.get("status", "unknown")
+                },
+                "endpoints": {
+                    "mcp": "/api/mcp",
+                    "health": "/api/health",
+                    "info": "/api/info"
                 }
             },
             status_code=200,
             mimetype="application/json"
         )
     except Exception as e:
+        logger.error(f"Health check failed: {e}", exc_info=True)
         return func.HttpResponse(
             body={"status": "unhealthy", "error": str(e)},
             status_code=500,
@@ -203,6 +231,7 @@ async def info_handler(req: func.HttpRequest, context: func.Context) -> func.Htt
     Server information endpoint.
     
     Returns information about the MCP server and available tools.
+    Accessible at /api/info
     """
     try:
         mcp_app = get_mcp_app()
@@ -219,6 +248,11 @@ async def info_handler(req: func.HttpRequest, context: func.Context) -> func.Htt
                     "base_url": settings.get_api_base_url(),
                     "version": settings.UNHCR_API_VERSION
                 },
+                "transport": {
+                    "type": "streamable-http",
+                    "path": "/mcp",
+                    "full_url": f"https://{os.environ.get('WEBSITE_HOSTNAME', 'localhost')}/api/mcp"
+                },
                 "tools": [tool.name for tool in tools],
                 "tool_count": len(tools)
             },
@@ -226,6 +260,7 @@ async def info_handler(req: func.HttpRequest, context: func.Context) -> func.Htt
             mimetype="application/json"
         )
     except Exception as e:
+        logger.error(f"Info endpoint failed: {e}", exc_info=True)
         return func.HttpResponse(
             body={"error": str(e)},
             status_code=500,

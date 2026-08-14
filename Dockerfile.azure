@@ -1,5 +1,8 @@
 # Azure Functions Dockerfile for UNHCR RDF MCP Server
 # Based on the official Azure Functions Python image
+# 
+# This Dockerfile creates a containerized Azure Functions app that exposes
+# the UNHCR MCP Server with Streamable HTTP transport at /api/mcp
 
 FROM mcr.microsoft.com/azure-functions/python:4.0-python3.11
 
@@ -34,17 +37,23 @@ ENV PYTHONPATH=/home/site/wwwroot/src
 # Expose port (Azure Functions uses port 80 by default)
 EXPOSE 80
 
-# Health check
+# Health check - check the health endpoint
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:80/health || exit 1
+    CMD curl -f http://localhost/api/health || exit 1
 
 # Azure Functions entry point
 # The Azure Functions runtime will call the function_app module
 ENV AzureWebJobsScriptRoot=/home/site/wwwroot \
     AzureFunctionsJobHost__Path=/home/site/wwwroot
 
-# Set the function entry point
+# Set the function entry point - this loads function_app.py
+# Azure Functions will look for the 'app' symbol in this module
 ENV AzureFunctionsJobHost__functions=function_app
+
+# Environment variables for production
+ENV ENVIRONMENT=production \
+    LOG_LEVEL=INFO \
+    LOG_FORMAT=json
 
 # Run the Azure Functions host
 CMD ["func", "start"]

@@ -13,9 +13,18 @@ azure-functions>=1.16.0
 azure-identity>=1.15.0
 azure-keyvault-secrets>=4.5.0
 
+# Required for Starlette ASGI compatibility
+starlette>=0.37.0
+
+# Required for MCP protocol support
+mcp>=1.0.0
+
 # Optional: For better async support
 anyio>=4.0.0
 httpx>=0.24.0
 
 # Optional: For JSON logging
 json-logging>=1.0.0
+
+# Optional: For environment variable management
+python-dotenv>=1.0.0

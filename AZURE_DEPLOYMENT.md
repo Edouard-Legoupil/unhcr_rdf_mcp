@@ -17,6 +17,31 @@ There are two main ways to deploy to Azure Functions:
 1. **Direct Deployment** - Deploy Python code directly to Azure Functions
 2. **Container Deployment** - Deploy as a Docker container
 
+## Important Notes for Copilot Studio Integration
+
+**Copilot Studio requires Streamable HTTP transport**, which this implementation fully supports. The MCP endpoint is exposed at `/api/mcp` (Azure Functions v4 automatically adds the `/api` prefix).
+
+When configuring Copilot Studio:
+- **MCP Server URL**: `https://<your-function-app>.azurewebsites.net/api/mcp`
+- **Transport**: Streamable HTTP (not SSE)
+- **Authentication**: Anonymous (or configure as needed)
+
+The following endpoints are available:
+- `GET /api/health` - Health check
+- `GET /api/info` - Server information and tool listing
+- `POST /api/mcp` - MCP protocol endpoint (Streamable HTTP)
+
+For testing purposes, you can use:
+```bash
+# Test health endpoint
+curl https://<function-app>.azurewebsites.net/api/health
+
+# List available tools via MCP endpoint
+curl -X POST https://<function-app>.azurewebsites.net/api/mcp \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}'
+```
+
 ## Option 1: Direct Deployment
 
 ### Step 1: Create Azure Resources
@@ -29,19 +54,19 @@ az login
 az account set --subscription "Your-Subscription-Name"
 
 # Create a resource group
-az group create --name unhcr-mcp-rg --location eastus
+az group create --name unhcr-mcp-rg --location swedencentral
 
 # Create a Storage Account (required for Azure Functions)
-az storage account create --name unhcrmcpstorage --location eastus --resource-group unhcr-mcp-rg --sku Standard_LRS
+az storage account create --name unhcrmcpstorage --location eastus  --resource-group mcp --sku Standard_LRS
 
 # Create the Function App
 az functionapp create \
-  --resource-group unhcr-mcp-rg \
+  --resource-group mcp \
   --consumption-plan-location eastus \
   --runtime python \
   --runtime-version 3.11 \
   --functions-version 4 \
-  --name unhcr-mcp-function \
+  --name unhcr-rdf-mcp-function \
   --storage-account unhcrmcpstorage \
   --os-type Linux
 ```
@@ -51,45 +76,42 @@ az functionapp create \
 ```bash
 # Set Python path to include src directory
 az functionapp config appsettings set \
-  --name unhcr-mcp-function \
-  --resource-group unhcr-mcp-rg \
+  --name unhcr-rdf-mcp-function \
+   --resource-group mcp \
   --settings PYTHONPATH="./src"
 
 # Set environment variables for UNHCR API
 az functionapp config appsettings set \
-  --name unhcr-mcp-function \
-  --resource-group unhcr-mcp-rg \
+  --name unhcr-rdf-mcp-function \
+  --resource-group mcp \
   --settings UNHCR_API_BASE_URL="https://api-data-dev.unhcr.org"
 
 az functionapp config appsettings set \
-  --name unhcr-mcp-function \
-  --resource-group unhcr-mcp-rg \
+  --name unhcr-rdf-mcp-function \
+  --resource-group mcp \
   --settings ENVIRONMENT="production"
 
 az functionapp config appsettings set \
-  --name unhcr-mcp-function \
-  --resource-group unhcr-mcp-rg \
+  --name unhcr-rdf-mcp-function \
+  --resource-group mcp \
   --settings LOG_LEVEL="INFO"
 ```
 
 ### Step 3: Deploy the Function App
 
 ```bash
-# Deploy from current directory
-func azure functionapp publish unhcr-mcp-function --python
-
-# Or deploy with specific settings
-func azure functionapp publish unhcr-mcp-function \
+# Build locally using the correct requirements file
+func azure functionapp publish unhcr-rdf-mcp-function \
+  --build local \
   --python \
-  --no-build \
-  --force
+  --requirements requirements-azure.txt  
 ```
 
 ### Step 4: Test the Deployment
 
 ```bash
 # Get the function app URL
-az functionapp show --name unhcr-mcp-function --resource-group unhcr-mcp-rg --query defaultHostName -o tsv
+az functionapp show --name unhcr-rdf-mcp-function  --resource-group mcp --query defaultHostName -o tsv
 
 # Test the health endpoint
 curl https://unhcr-mcp-function.azurewebsites.net/api/health
@@ -119,7 +141,7 @@ curl http://localhost:8080/api/health
 
 ```bash
 # Create Azure Container Registry
-az acr create --resource-group unhcr-mcp-rg --name unhcrmcpacr --sku Basic
+az acr create  --resource-group mcp --name unhcrmcpacr --sku Basic
 
 # Login to ACR
 az acr login --name unhcrmcpacr
@@ -135,7 +157,7 @@ docker push unhcrmcpacr.azurecr.io/unhcr-mcp-azure:v1
 ```bash
 # Create a Premium Function App (required for containers)
 az functionapp create \
-  --resource-group unhcr-mcp-rg \
+   --resource-group mcp \
   --name unhcr-mcp-container \
   --storage-account unhcrmcpstorage \
   --runtime custom \
@@ -152,12 +174,12 @@ az functionapp create \
 # Set environment variables
 az functionapp config appsettings set \
   --name unhcr-mcp-container \
-  --resource-group unhcr-mcp-rg \
+   --resource-group mcp \
   --settings UNHCR_API_BASE_URL="https://api-data-dev.unhcr.org"
 
 az functionapp config appsettings set \
   --name unhcr-mcp-container \
-  --resource-group unhcr-mcp-rg \
+   --resource-group mcp \
   --settings ENVIRONMENT="production"
 ```
 
@@ -192,12 +214,12 @@ az functionapp config appsettings set \
 
 ```bash
 # Enable Application Insights
-az monitor app-insights create --name unhcr-mcp-insights --resource-group unhcr-mcp-rg --location eastus
+az monitor app-insights create --name unhcr-mcp-insights  --resource-group mcp --location eastus
 
 # Link to Function App
 az functionapp update \
-  --name unhcr-mcp-function \
-  --resource-group unhcr-mcp-rg \
+  --name unhcr-rdf-mcp-function \
+   --resource-group mcp \
   --app-insights unhcr-mcp-insights
 ```
 
@@ -206,8 +228,8 @@ az functionapp update \
 ```bash
 # Update consumption plan for better scaling
 az functionapp update \
-  --name unhcr-mcp-function \
-  --resource-group unhcr-mcp-rg \
+  --name unhcr-rdf-mcp-function \
+   --resource-group mcp \
   --max-concurrent-requests 200 \
   --max-concurrent-instances 20
 ```
@@ -216,7 +238,7 @@ az functionapp update \
 
 ```bash
 # Create Key Vault
-az keyvault create --name unhcr-mcp-kv --resource-group unhcr-mcp-rg --location eastus
+az keyvault create --name unhcr-mcp-kv  --resource-group mcp --location eastus
 
 # Store API key in Key Vault
 az keyvault secret set --vault-name unhcr-mcp-kv --name UNHCR-API-KEY --value "your-api-key"
@@ -226,8 +248,8 @@ az keyvault set-policy --name unhcr-mcp-kv --object-id <function-app-identity> -
 
 # Configure Function App to use Key Vault
 az functionapp config appsettings set \
-  --name unhcr-mcp-function \
-  --resource-group unhcr-mcp-rg \
+  --name unhcr-rdf-mcp-function \
+   --resource-group mcp \
   --settings KEYVAULT_URL="https://unhcr-mcp-kv.vault.azure.net/"
 ```
 
@@ -237,10 +259,10 @@ az functionapp config appsettings set \
 
 ```bash
 # Stream logs from Function App
-az webapp log tail --name unhcr-mcp-function --resource-group unhcr-mcp-rg
+az webapp log tail --name unhcr-rdf-mcp-function  --resource-group mcp
 
 # Download logs
-az webapp log download --name unhcr-mcp-function --resource-group unhcr-mcp-rg
+az webapp log download --name unhcr-rdf-mcp-function  --resource-group mcp
 ```
 
 ### Application Insights Queries
@@ -282,7 +304,7 @@ on:
     branches: [ main ]
 
 env:
-  AZURE_FUNCTIONAPP_NAME: unhcr-mcp-function
+  AZURE_FUNCTIONAPP_NAME: unhcr-rdf-mcp-function
   AZURE_RESOURCE_GROUP: unhcr-mcp-rg
 
 jobs:
@@ -395,16 +417,58 @@ stages:
 ```bash
 # Enable detailed logging
 az functionapp config appsettings set \
-  --name unhcr-mcp-function \
-  --resource-group unhcr-mcp-rg \
+  --name unhcr-rdf-mcp-function \
+   --resource-group mcp \
   --settings LOG_LEVEL="DEBUG"
 
 # Check function app logs
-az webapp log tail --name unhcr-mcp-function --resource-group unhcr-mcp-rg
+az webapp log tail --name unhcr-rdf-mcp-function  --resource-group mcp
 
 # Test locally with Azure Functions Core Tools
 func start
 ```
+
+### Copilot Studio Connection Issues
+
+If Copilot Studio cannot connect to your MCP server:
+
+1. **Verify the endpoint URL**
+   - The URL must be: `https://<function-app>.azurewebsites.net/api/mcp`
+   - NOT `/mcp` alone - Azure Functions v4 adds `/api` prefix automatically
+
+2. **Test the endpoint manually**
+   ```bash
+   # First, test health
+   curl https://<function-app>.azurewebsites.net/api/health
+   
+   # Then test MCP discovery (GET should return 405, POST should work)
+   curl -X POST https://<function-app>.azurewebsites.net/api/mcp \
+     -H "Content-Type: application/json" \
+     -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}'
+   ```
+
+3. **Check CORS settings**
+   - Ensure CORS is configured to allow Copilot Studio domains
+   - Add CORS allowed origins in Azure Portal or via CLI:
+   ```bash
+   az functionapp cors add \
+     --name <function-app> \
+     --resource-group <resource-group> \
+     --allowed-origins "https://copilotstudio.microsoft.com"
+   ```
+
+4. **Verify Streamable HTTP transport**
+   - The server must respond to POST requests with proper MCP protocol
+   - GET requests to /mcp will return 405 (Method Not Allowed) - this is expected
+
+5. **Check for 404 errors**
+   - If you get 404 on `/mcp`, try `/api/mcp` instead
+   - Azure Functions v4 automatically prefixes HTTP functions with `/api`
+
+6. **Verify function is loaded**
+   - Check Azure Function App logs for startup errors
+   - Ensure the `function_app` module loads successfully
+   - Verify Python dependencies are installed (especially `azure-functions` and `fastmcp`)
 
 ## Security Considerations
 
@@ -413,14 +477,14 @@ func start
 ```bash
 # Enable authentication for the Function App
 az functionapp auth enable \
-  --name unhcr-mcp-function \
-  --resource-group unhcr-mcp-rg \
+  --name unhcr-rdf-mcp-function \
+   --resource-group mcp \
   --action LoginWithAzureActiveDirectory
 
 # Configure allowed token audiences
 az functionapp auth update \
-  --name unhcr-mcp-function \
-  --resource-group unhcr-mcp-rg \
+  --name unhcr-rdf-mcp-function \
+   --resource-group mcp \
   --allowed-audiences "https://unhcr-mcp-function.azurewebsites.net"
 ```
 
@@ -429,8 +493,8 @@ az functionapp auth update \
 ```bash
 # Restrict access to specific IPs
 az functionapp config access-restriction add \
-  --name unhcr-mcp-function \
-  --resource-group unhcr-mcp-rg \
+  --name unhcr-rdf-mcp-function \
+   --resource-group mcp \
   --rule-name "Allow-Office-IP" \
   --action Allow \
   --ip-address "123.45.67.89/32" \
@@ -438,8 +502,8 @@ az functionapp config access-restriction add \
 
 # Block all other traffic
 az functionapp config access-restriction add \
-  --name unhcr-mcp-function \
-  --resource-group unhcr-mcp-rg \
+  --name unhcr-rdf-mcp-function \
+   --resource-group mcp \
   --rule-name "Deny-All" \
   --action Deny \
   --ip-address "0.0.0.0/0" \
@@ -452,12 +516,12 @@ az functionapp config access-restriction add \
 
 ```bash
 # Enable Azure Redis Cache
-az redis create --name unhcr-mcp-redis --resource-group unhcr-mcp-rg --location eastus --sku Basic --vm-size C0
+az redis create --name unhcr-mcp-redis  --resource-group mcp --location eastus --sku Basic --vm-size C0
 
 # Configure Function App to use Redis
 az functionapp config appsettings set \
-  --name unhcr-mcp-function \
-  --resource-group unhcr-mcp-rg \
+  --name unhcr-rdf-mcp-function \
+   --resource-group mcp \
   --settings REDIS_HOST="unhcr-mcp-redis.redis.cache.windows.net"
 ```
 
@@ -466,8 +530,8 @@ az functionapp config appsettings set \
 ```bash
 # Update scale settings for Premium Plan
 az functionapp update \
-  --name unhcr-mcp-function \
-  --resource-group unhcr-mcp-rg \
+  --name unhcr-rdf-mcp-function \
+   --resource-group mcp \
   --min-instances 1 \
   --max-instances 10
 ```
@@ -479,14 +543,14 @@ az functionapp update \
 ```bash
 # Set memory limit
 az functionapp config appsettings set \
-  --name unhcr-mcp-function \
-  --resource-group unhcr-mcp-rg \
+  --name unhcr-rdf-mcp-function \
+   --resource-group mcp \
   --settings FUNCTIONS_WORKER_PROCESS_COUNT="1"
 
 # Set timeout (max 10 minutes for Consumption Plan)
 az functionapp config appsettings set \
-  --name unhcr-mcp-function \
-  --resource-group unhcr-mcp-rg \
+  --name unhcr-rdf-mcp-function \
+   --resource-group mcp \
   --settings FUNCTIONS_TIMEOUT="00:10:00"
 ```
 
@@ -496,12 +560,12 @@ az functionapp config appsettings set \
 
 ```bash
 # Create API Management
-az apim create --name unhcr-mcp-apim --resource-group unhcr-mcp-rg --location eastus --publisher-name "UNHCR" --publisher-email "admin@unhcr.org" --sku-name Developer
+az apim create --name unhcr-mcp-apim  --resource-group mcp --location eastus --publisher-name "UNHCR" --publisher-email "admin@unhcr.org" --sku-name Developer
 
 # Import Function App as API
 az apim api import \
   --name unhcr-mcp-api \
-  --resource-group unhcr-mcp-rg \
+   --resource-group mcp \
   --service-name unhcr-mcp-apim \
   --specification-url "https://unhcr-mcp-function.azurewebsites.net/api/swagger.json" \
   --specification-format OpenApiJson \
