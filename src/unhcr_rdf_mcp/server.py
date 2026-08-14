@@ -112,13 +112,13 @@ class UNHCRServer:
     async def search_catalog(
         self,
         ctx: Context,
-        query: Optional[str] = None,
-        dataset: Optional[str] = None,
-        topic: Optional[str] = None,
-        country: Optional[str] = None,
-        region: Optional[str] = None,
-        pop_type: Optional[str] = None,
-        framework: Optional[str] = None,
+        query: str = "",
+        dataset: str = "",
+        topic: str = "",
+        country: str = "",
+        region: str = "",
+        pop_type: str = "",
+        framework: str = "",
         page: int = 1,
         page_size: int = 20,
     ) -> Dict[str, Any]:
@@ -148,15 +148,15 @@ class UNHCRServer:
                 self.client = await get_client()
             
             result = await self.client.get_catalog(
-                q=query,
+                q=query if query else None,
                 page=page,
                 page_size=page_size,
-                dataset=dataset,
-                topic=topic,
-                country=country,
-                region=region,
-                pop_type=pop_type,
-                framework=framework,
+                dataset=dataset if dataset else None,
+                topic=topic if topic else None,
+                country=country if country else None,
+                region=region if region else None,
+                pop_type=pop_type if pop_type else None,
+                framework=framework if framework else None,
             )
             
             logger.info(f"Catalog search returned {len(result.get('data', []))} items")
@@ -366,10 +366,10 @@ class UNHCRServer:
         code: str,
         page: int = 1,
         page_size: int = 20,
-        sort: Optional[str] = None,
-        time_period: Optional[str] = None,
-        unit: Optional[str] = None,
-        dimensions: Optional[str] = None,
+        sort: str = "",
+        time_period: str = "",
+        unit: str = "",
+        dimensions: str = "",
         footnotes: bool = False,
         use_fallback: bool = True,
     ) -> Dict[str, Any]:
@@ -397,16 +397,21 @@ class UNHCRServer:
             if self.client is None:
                 self.client = await get_client()
             
+            sort_val = sort if sort else None
+            tp_val = time_period if time_period else None
+            unit_val = unit if unit else None
+            dims_val = dimensions if dimensions else None
+
             # Use fallback method if enabled
             if use_fallback:
                 result = await self.client.get_data_with_fallback(
                     data_series_code=code,
                     page=page,
                     page_size=page_size,
-                    sort=sort,
-                    time_period=time_period,
-                    unit=unit,
-                    dimensions=dimensions,
+                    sort=sort_val,
+                    time_period=tp_val,
+                    unit=unit_val,
+                    dimensions=dims_val,
                     footnotes=footnotes,
                 )
             else:
@@ -414,10 +419,10 @@ class UNHCRServer:
                     data_series_code=code,
                     page=page,
                     page_size=page_size,
-                    sort=sort,
-                    time_period=time_period,
-                    unit=unit,
-                    dimensions=dimensions,
+                    sort=sort_val,
+                    time_period=tp_val,
+                    unit=unit_val,
+                    dimensions=dims_val,
                     footnotes=footnotes,
                 )
             
@@ -472,10 +477,10 @@ class UNHCRServer:
         self,
         ctx: Context,
         code: str,
-        filters: Optional[Dict[str, str]] = None,
+        filters_json: str = "",
         page: int = 1,
         page_size: int = 20,
-        sort: Optional[str] = None,
+        sort: str = "",
         use_fallback: bool = True,
     ) -> Dict[str, Any]:
         """
@@ -486,7 +491,7 @@ class UNHCRServer:
         
         Args:
             code: The indicator data series code
-            filters: SDMX filters (e.g., {"REF_AREA_ADM0": "ARG,BRA", "POP_TYPE": "_T"})
+            filters_json: SDMX filters as JSON string (e.g., '{"REF_AREA_ADM0": "ARG,BRA", "POP_TYPE": "_T"}')
             page: Page number (1-indexed)
             page_size: Rows per page (max 100)
             sort: Sort fields
@@ -494,34 +499,35 @@ class UNHCRServer:
             
         Returns:
             Filtered data rows
-            
-        Example:
-            query_indicator(
-                code="SSDs004467",
-                filters={"REF_AREA_ADM0": "SYR,TUR", "POP_TYPE": "_T"},
-                page_size=50
-            )
         """
         try:
             if self.client is None:
                 self.client = await get_client()
             
+            parsed_filters = None
+            if filters_json:
+                try:
+                    parsed_filters = json.loads(filters_json)
+                except Exception:
+                    pass
+            sort_val = sort if sort else None
+
             # Use fallback method if enabled
             if use_fallback:
                 result = await self.client.get_data_with_fallback(
                     data_series_code=code,
                     page=page,
                     page_size=page_size,
-                    sort=sort,
-                    c=filters,
+                    sort=sort_val,
+                    c=parsed_filters,
                 )
             else:
                 result = await self.client.get_data(
                     data_series_code=code,
                     page=page,
                     page_size=page_size,
-                    sort=sort,
-                    c=filters,
+                    sort=sort_val,
+                    c=parsed_filters,
                 )
             
             return result
@@ -617,7 +623,7 @@ class UNHCRServer:
     
     # ==================== HEALTH & INFO TOOLS ====================
     
-    async def health_check(self, ctx: Context, detail: Optional[str] = None) -> Dict[str, Any]:
+    async def health_check(self, ctx: Context, detail: str = "") -> Dict[str, Any]:
         """
         Check the health status of the UNHCR API.
         
@@ -637,7 +643,8 @@ class UNHCRServer:
             if self.client is None:
                 self.client = await get_client()
             
-            result = await self.client.get_health(detail=detail)
+            detail_val = detail if detail else None
+            result = await self.client.get_health(detail=detail_val)
             return result
             
         except UNHCRBaseException as e:

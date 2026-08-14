@@ -49,15 +49,33 @@ def get_asgi_middleware():
         base_app = mcp_app.http_app(
             transport="streamable-http",
             path="/api/mcp",
+            stateless_http=True,
+            json_response=True,
         )
         # Add CORSMiddleware so Copilot Studio browser preflights succeed and Mcp-Session-Id is exposed
         _http_app = CORSMiddleware(
             base_app,
-            allow_origins=["*"],
-            allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+            allow_origins=[
+                "*",
+                # Microsoft Copilot Studio and related domains
+                "https://copilotstudio.microsoft.com",
+                "https://*.copilotstudio.microsoft.com",
+                "https://copilot.microsoft.com",
+                "https://*.copilot.microsoft.com",
+                "https://m365.cloud.microsoft",
+                "https://*.m365.cloud.microsoft",
+                # Claude AI domains
+                "https://claude.ai",
+                "https://*.claude.ai",
+                # Local development
+                "http://localhost:*",
+                "http://127.0.0.1:*",
+            ],
+            allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD"],
             allow_headers=["*"],
-            expose_headers=["Mcp-Session-Id", "mcp-session-id", "Content-Type"],
+            expose_headers=["Mcp-Session-Id", "mcp-session-id", "Content-Type", "Content-Length"],
             allow_credentials=True,
+            max_age=86400,
         )
         _asgi_middleware = func.AsgiMiddleware(_http_app)
     return _asgi_middleware
@@ -101,8 +119,33 @@ async def mcp_handler(req: func.HttpRequest, context: func.Context) -> func.Http
         HTTP response from the MCP server
     """
     try:
+        method = req.method.upper()
+        url = req.url
+        query_string = dict(req.params)
+        headers_dict = dict(req.headers)
+
+        # Parse MCP method from JSON-RPC body if POST
+        mcp_method = None
+        body_bytes = req.get_body()
+        if method == "POST" and body_bytes:
+            try:
+                body_json = json.loads(body_bytes.decode("utf-8"))
+                mcp_method = body_json.get("method")
+            except Exception:
+                pass
+
+        sanitized_headers = {
+            k: ("***" if k.lower() in ["authorization", "x-functions-key"] else v)
+            for k, v in headers_dict.items()
+        }
+
+        logger.info(
+            f"[MCP INCOMING] Method={method} URL={url} Query={query_string} "
+            f"McpMethod={mcp_method} Headers={json.dumps(sanitized_headers)}"
+        )
+
         # 1. Explicit OPTIONS handling for Copilot Studio probes and CORS preflights
-        if req.method.upper() == "OPTIONS":
+        if method == "OPTIONS":
             origin = req.headers.get("origin", "*")
             ac_req_headers = req.headers.get(
                 "access-control-request-headers",
@@ -120,20 +163,33 @@ async def mcp_handler(req: func.HttpRequest, context: func.Context) -> func.Http
             if origin != "*":
                 headers["Vary"] = "Origin"
                 headers["Access-Control-Allow-Credentials"] = "true"
+
+            logger.info(f"[MCP RESPONSE] Method={method} URL={url} Status=200 Headers={headers}")
             return func.HttpResponse(body="OK", status_code=200, headers=headers)
 
         # 2. Explicit HEAD handling
-        if req.method.upper() == "HEAD":
+        if method == "HEAD":
+            head_headers = {
+                "Content-Type": "application/json",
+                "Allow": "GET, POST, PUT, DELETE, OPTIONS, HEAD"
+            }
+            logger.info(f"[MCP RESPONSE] Method={method} URL={url} Status=200 Headers={head_headers}")
             return func.HttpResponse(
                 body="",
                 status_code=200,
-                headers={"Content-Type": "application/json", "Allow": "GET, POST, PUT, DELETE, OPTIONS, HEAD"}
+                headers=head_headers
             )
 
         # 3. For GET, POST, DELETE, pass to ASGI middleware
         await ensure_asgi_startup()
         middleware = get_asgi_middleware()
-        return await middleware.handle_async(req, context)
+        res = await middleware.handle_async(req, context)
+
+        logger.info(
+            f"[MCP RESPONSE] Method={method} URL={url} McpMethod={mcp_method} "
+            f"Status={res.status_code} ResponseHeaders={dict(res.headers)}"
+        )
+        return res
     except Exception as e:
         logger.error(f"Error in MCP handler: {e}", exc_info=True)
         return func.HttpResponse(

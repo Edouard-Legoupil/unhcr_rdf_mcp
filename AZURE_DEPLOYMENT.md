@@ -451,6 +451,14 @@ If Copilot Studio cannot connect to your MCP server:
    - If you see `server: Kestrel` in the response headers, **Python runtime is NOT loaded**
    - **FIX**: Set `FUNCTIONS_WORKER_RUNTIME=python` in Application Settings
    
+0.5. **⚠️ CRITICAL: Verify Streamable HTTP transport configuration**
+   - Run: `curl -i -X POST https://<function-app>.azurewebsites.net/api/mcp \
+     -H "Content-Type: application/json" \
+     -d '{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}}}'`
+   - **EXPECTED**: Should return 200 with `Mcp-Session-Id` header
+   - **IF FAILS**: Check that `stateless_http=True` and `json_response=True` are set in `mcp_app.http_app()` call
+   - **FIX**: Ensure these parameters are present in `src/unhcr_rdf_mcp/azure/host.py`
+   
 1. **Verify the endpoint URL**
    - The URL must be: `https://<function-app>.azurewebsites.net/api/mcp`
    - NOT `/mcp` alone - Azure Functions v4 adds `/api` prefix automatically
@@ -467,13 +475,20 @@ If Copilot Studio cannot connect to your MCP server:
    ```
 
 3. **Check CORS settings**
-   - Ensure CORS is configured to allow Copilot Studio domains
+   - Ensure CORS is configured to allow Copilot Studio and other AI platform domains
    - Add CORS allowed origins in Azure Portal or via CLI:
    ```bash
+   # Add all required domains for Copilot Studio and other AI platforms
    az functionapp cors add \
      --name <function-app> \
      --resource-group <resource-group> \
-     --allowed-origins "https://copilotstudio.microsoft.com"
+     --allowed-origins "https://copilotstudio.microsoft.com https://*.copilotstudio.microsoft.com https://copilot.microsoft.com https://*.copilot.microsoft.com https://m365.cloud.microsoft https://*.m365.cloud.microsoft https://claude.ai https://*.claude.ai"
+   
+   # Or set via application settings (alternative approach)
+   az functionapp config appsettings set \
+     --name <function-app> \
+     --resource-group <resource-group> \
+     --settings "CORS_ALLOWED_ORIGINS=https://copilotstudio.microsoft.com,https://*.copilotstudio.microsoft.com,https://copilot.microsoft.com,https://*.copilot.microsoft.com,https://m365.cloud.microsoft,https://*.m365.cloud.microsoft,https://claude.ai,https://*.claude.ai"
    ```
 
 4. **Verify Streamable HTTP transport**

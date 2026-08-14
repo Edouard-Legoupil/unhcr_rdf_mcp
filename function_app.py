@@ -31,6 +31,12 @@ def configure_azure():
     # Configure logging for Azure
     os.environ["LOG_LEVEL"] = os.getenv("LOG_LEVEL", "INFO")
     os.environ["LOG_FORMAT"] = os.getenv("LOG_FORMAT", "json")
+    
+    # Ensure PYTHONPATH includes src directory for Azure deployment
+    src_path = str(Path(__file__).parent / "src")
+    current_pythonpath = os.environ.get("PYTHONPATH", "")
+    if src_path not in current_pythonpath:
+        os.environ["PYTHONPATH"] = f"{src_path}:{current_pythonpath}" if current_pythonpath else src_path
 
 
 # Configure Azure settings

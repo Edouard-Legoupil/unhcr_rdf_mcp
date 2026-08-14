@@ -16,8 +16,8 @@ azure-keyvault-secrets>=4.5.0
 # Required for Starlette ASGI compatibility
 starlette>=0.37.0
 
-# Required for MCP protocol support
-mcp>=1.0.0
+# Note: mcp package removed to avoid conflicts with fastmcp
+# fastmcp already includes all necessary MCP protocol support
 
 # Optional: For better async support
 anyio>=4.0.0
