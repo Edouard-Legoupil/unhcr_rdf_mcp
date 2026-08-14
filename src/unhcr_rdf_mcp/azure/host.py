@@ -16,6 +16,8 @@ from typing import Any, Dict, Optional
 
 import azure.functions as func
 
+from starlette.middleware.cors import CORSMiddleware
+
 from ..config import settings
 from ..client import UNHCRClient
 from ..server import get_server
@@ -44,11 +46,18 @@ def get_asgi_middleware():
     if _asgi_middleware is None:
         mcp_app = get_mcp_app()
         # FastMCP Starlette app route path must match the Azure Functions route prefix (/api/mcp)
-        _http_app = mcp_app.http_app(
+        base_app = mcp_app.http_app(
             transport="streamable-http",
             path="/api/mcp",
-            stateless_http=True,
-            json_response=True,
+        )
+        # Add CORSMiddleware so Copilot Studio browser preflights succeed and Mcp-Session-Id is exposed
+        _http_app = CORSMiddleware(
+            base_app,
+            allow_origins=["*"],
+            allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+            allow_headers=["*"],
+            expose_headers=["Mcp-Session-Id", "mcp-session-id", "Content-Type"],
+            allow_credentials=True,
         )
         _asgi_middleware = func.AsgiMiddleware(_http_app)
     return _asgi_middleware

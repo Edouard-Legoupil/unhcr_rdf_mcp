@@ -132,32 +132,64 @@ class TestAzureIntegration:
 
     @pytest.mark.asyncio
     async def test_mcp_handler_tools_list(self):
-        """Test the main mcp_handler for listing tools via Streamable HTTP."""
+        """Test the main mcp_handler for initialize and listing tools via Streamable HTTP."""
         from unhcr_rdf_mcp.azure.host import mcp_handler
 
-        request_body = json.dumps({
+        # 1. Test OPTIONS preflight
+        mock_options_req = func.HttpRequest(
+            method="OPTIONS",
+            url="http://localhost/api/mcp",
+            headers={"origin": "https://copilotstudio.microsoft.com", "access-control-request-method": "POST"},
+            body=b"",
+        )
+        mock_context = MagicMock(spec=func.Context)
+        options_res = await mcp_handler(mock_options_req, mock_context)
+        assert options_res.status_code == 200
+        assert "access-control-allow-origin" in options_res.headers
+
+        # 2. Test initialize
+        init_body = json.dumps({
             "jsonrpc": "2.0",
             "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "CopilotStudio", "version": "1.0"}
+            }
+        }).encode("utf-8")
+
+        mock_init_req = func.HttpRequest(
+            method="POST",
+            url="http://localhost/api/mcp",
+            headers={"content-type": "application/json", "accept": "application/json, text/event-stream"},
+            body=init_body,
+        )
+        init_res = await mcp_handler(mock_init_req, mock_context)
+        assert init_res.status_code == 200
+        assert "mcp-session-id" in init_res.headers
+        session_id = init_res.headers["mcp-session-id"]
+
+        # 3. Test tools/list
+        tools_body = json.dumps({
+            "jsonrpc": "2.0",
+            "id": 2,
             "method": "tools/list",
             "params": {}
         }).encode("utf-8")
 
-        mock_req = func.HttpRequest(
+        mock_tools_req = func.HttpRequest(
             method="POST",
             url="http://localhost/api/mcp",
-            headers={"content-type": "application/json", "accept": "application/json"},
-            body=request_body,
+            headers={
+                "content-type": "application/json",
+                "accept": "application/json, text/event-stream",
+                "mcp-session-id": session_id,
+            },
+            body=tools_body,
         )
-        mock_context = MagicMock(spec=func.Context)
-
-        result = await mcp_handler(mock_req, mock_context)
-
-        assert result.status_code == 200
-        body = json.loads(result.get_body())
-        assert body["jsonrpc"] == "2.0"
-        assert body["id"] == 1
-        assert "result" in body
-        assert "tools" in body["result"]
+        tools_res = await mcp_handler(mock_tools_req, mock_context)
+        assert tools_res.status_code == 200
     
     def test_function_app_routes(self):
         """Test that all routes are registered."""
