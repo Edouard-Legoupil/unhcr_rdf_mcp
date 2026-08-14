@@ -82,7 +82,7 @@ app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 
 
 @app.function_name(name="mcp")
-@app.route(route="mcp/{*path}", methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"])
+@app.route(route="mcp/{*path}", methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD"])
 async def mcp_handler(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
     """
     Main MCP HTTP handler for Streamable HTTP transport.
@@ -101,6 +101,36 @@ async def mcp_handler(req: func.HttpRequest, context: func.Context) -> func.Http
         HTTP response from the MCP server
     """
     try:
+        # 1. Explicit OPTIONS handling for Copilot Studio probes and CORS preflights
+        if req.method.upper() == "OPTIONS":
+            origin = req.headers.get("origin", "*")
+            ac_req_headers = req.headers.get(
+                "access-control-request-headers",
+                "content-type, mcp-session-id, accept, authorization, x-requested-with"
+            )
+            headers = {
+                "Access-Control-Allow-Origin": origin if origin != "*" else "*",
+                "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS, HEAD",
+                "Access-Control-Allow-Headers": ac_req_headers,
+                "Access-Control-Expose-Headers": "Mcp-Session-Id, mcp-session-id, Content-Type",
+                "Access-Control-Max-Age": "86400",
+                "Allow": "GET, POST, PUT, DELETE, OPTIONS, HEAD",
+                "Content-Type": "text/plain; charset=utf-8",
+            }
+            if origin != "*":
+                headers["Vary"] = "Origin"
+                headers["Access-Control-Allow-Credentials"] = "true"
+            return func.HttpResponse(body="OK", status_code=200, headers=headers)
+
+        # 2. Explicit HEAD handling
+        if req.method.upper() == "HEAD":
+            return func.HttpResponse(
+                body="",
+                status_code=200,
+                headers={"Content-Type": "application/json", "Allow": "GET, POST, PUT, DELETE, OPTIONS, HEAD"}
+            )
+
+        # 3. For GET, POST, DELETE, pass to ASGI middleware
         await ensure_asgi_startup()
         middleware = get_asgi_middleware()
         return await middleware.handle_async(req, context)
