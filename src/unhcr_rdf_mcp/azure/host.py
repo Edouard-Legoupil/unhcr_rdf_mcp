@@ -227,6 +227,7 @@ async def health_handler(req: func.HttpRequest, context: func.Context) -> func.H
                 "mcp": "/api/mcp",
                 "health": "/api/health",
                 "info": "/api/info",
+                "openapi": "/api/openapi.json",
             },
         }
         
@@ -283,6 +284,146 @@ async def info_handler(req: func.HttpRequest, context: func.Context) -> func.Htt
         )
     except Exception as e:
         logger.error(f"Info endpoint failed: {e}", exc_info=True)
+        return func.HttpResponse(
+            body=json.dumps({"error": str(e)}),
+            status_code=500,
+            mimetype="application/json",
+        )
+
+
+@app.function_name(name="openapi")
+@app.route(route="openapi.json", methods=["GET"])
+async def openapi_handler(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
+    """
+    OpenAPI schema endpoint for Copilot Studio discovery.
+    
+    This endpoint provides an OpenAPI 3.0 schema that describes all available
+    MCP tools, which Copilot Studio uses for server discovery and integration.
+    
+    Accessible at /api/openapi.json
+    """
+    try:
+        mcp_app = get_mcp_app()
+        tools = await mcp_app.list_tools()
+        
+        # Generate OpenAPI schema dynamically from MCP tools
+        openapi_schema = {
+            "openapi": "3.0.0",
+            "info": {
+                "title": settings.MCP_SERVER_NAME,
+                "version": settings.MCP_SERVER_VERSION,
+                "description": "UNHCR Refugee Data Portal MCP Server - Provides access to UNHCR refugee statistics and indicators",
+                "contact": {
+                    "name": "UNHCR Data Team",
+                    "email": "data@unhcr.org"
+                }
+            },
+            "servers": [
+                {
+                    "url": f"https://{os.environ.get('WEBSITE_HOSTNAME', 'localhost')}/api",
+                    "description": "Production server"
+                }
+            ],
+            "paths": {},
+            "components": {
+                "schemas": {}
+            }
+        }
+        
+        # Add paths for each MCP tool
+        for tool in tools:
+            tool_name = tool.name
+            tool_path = f"/mcp/{tool_name}"
+            
+            # Get tool parameters from the tool's JSON schema
+            tool_params = {}
+            required_params = []
+            
+            if hasattr(tool, 'parameters') and isinstance(tool.parameters, dict):
+                # tool.parameters contains the full JSON schema
+                properties = tool.parameters.get('properties', {})
+                required_params = tool.parameters.get('required', [])
+                
+                for param_name, param_schema in properties.items():
+                    if isinstance(param_schema, dict):
+                        tool_params[param_name] = {
+                            "description": param_schema.get('description', ''),
+                            "type": param_schema.get('type', 'string'),
+                            "default": param_schema.get('default')
+                        }
+            
+            openapi_schema["paths"][tool_path] = {
+                "post": {
+                    "tags": ["MCP Tools"],
+                    "summary": tool.description or tool_name,
+                    "description": tool.description or f"Execute {tool_name} tool",
+                    "operationId": tool_name,
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": tool_params,
+                                    "required": required_params
+                                }
+                            }
+                        },
+                        "required": True
+                    },
+                    "responses": {
+                        "200": {
+                            "description": "Successful response",
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        
+        # Add MCP-specific endpoints
+        openapi_schema["paths"]["/mcp"] = {
+            "post": {
+                "tags": ["MCP Protocol"],
+                "summary": "MCP Protocol Endpoint",
+                "description": "Main MCP protocol endpoint for Streamable HTTP transport",
+                "operationId": "mcp_protocol",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "jsonrpc": {"type": "string", "enum": ["2.0"]},
+                                    "id": {"type": "integer"},
+                                    "method": {"type": "string"},
+                                    "params": {"type": "object"}
+                                },
+                                "required": ["jsonrpc", "id", "method"]
+                            }
+                        }
+                    },
+                    "required": True
+                },
+                "responses": {
+                    "200": {
+                        "description": "MCP protocol response"
+                    }
+                }
+            }
+        }
+        
+        return func.HttpResponse(
+            body=json.dumps(openapi_schema, indent=2),
+            status_code=200,
+            mimetype="application/json",
+        )
+    except Exception as e:
+        logger.error(f"OpenAPI schema generation failed: {e}", exc_info=True)
         return func.HttpResponse(
             body=json.dumps({"error": str(e)}),
             status_code=500,

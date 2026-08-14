@@ -29,6 +29,7 @@ When configuring Copilot Studio:
 The following endpoints are available:
 - `GET /api/health` - Health check
 - `GET /api/info` - Server information and tool listing
+- `GET /api/openapi.json` - OpenAPI 3.0 schema for Copilot Studio discovery
 - `POST /api/mcp` - MCP protocol endpoint (Streamable HTTP)
 
 For testing purposes, you can use:
