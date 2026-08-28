@@ -59,7 +59,7 @@ dev = [
 ]
 
 [project.scripts]
-unhcr-mcp = "unhcr_mcp.main:main"
+unhcr-mcp = "unhcr_rdf_mcp.main:main"
 
 [project.urls]
 Homepage = "https://github.com/edouard-legoupil/unhcr_rdf_mcp"
@@ -69,7 +69,7 @@ Issues = "https://github.com/edouard-legoupil/unhcr_rdf_mcp/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["unhcr_mcp*"]
+include = ["unhcr_rdf_mcp*"]
 
 [tool.black]
 line-length = 100

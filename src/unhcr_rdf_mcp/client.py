@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import csv
+import re
 from io import StringIO
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional, Union
@@ -36,6 +37,21 @@ from .exceptions import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Safe pattern for indicator codes interpolated into URL paths.
+_CODE_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
+# Sane upper bound for page sizes across the public API.
+MAX_PAGE_SIZE_LIMIT = 1000
+
+
+def _validate_code(code: str) -> str:
+    """Validate an indicator code before it is interpolated into a URL path."""
+    if not isinstance(code, str) or not _CODE_PATTERN.match(code):
+        raise UNHCRValidationError(
+            f"Invalid indicator code: {code!r}. "
+            "Codes may only contain letters, digits, dots, underscores and dashes."
+        )
+    return code
 
 
 class UNHCRClient:
@@ -118,11 +134,31 @@ class UNHCRClient:
         return headers
     
     async def close(self) -> None:
-        """Close the client session."""
+        """Close the client session and connector."""
         if self.session and not self.session.closed:
             await self.session.close()
-            self.session = None
+        self.session = None
+        if self._connector is not None and not self._connector.closed:
+            await self._connector.close()
+        self._connector = None
     
+    @staticmethod
+    def _validate_pagination(page: int, page_size: int) -> tuple:
+        """Validate page/page_size parameters, raising UNHCRValidationError."""
+        if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+            raise UNHCRValidationError(f"page must be an integer >= 1, got {page!r}")
+        if (
+            isinstance(page_size, bool)
+            or not isinstance(page_size, int)
+            or page_size < 1
+            or page_size > MAX_PAGE_SIZE_LIMIT
+        ):
+            raise UNHCRValidationError(
+                f"page_size must be an integer between 1 and {MAX_PAGE_SIZE_LIMIT}, "
+                f"got {page_size!r}"
+            )
+        return page, page_size
+
     async def _check_rate_limit(self) -> None:
         """Check and enforce rate limiting."""
         import time
@@ -174,7 +210,11 @@ class UNHCRClient:
             UNHCRRateLimitError: For rate limit errors
         """
         import time
-        
+
+        # Fail fast when an API key is required but none is configured.
+        if self.require_api_key and not self.api_key:
+            raise UNHCRAPIError("API key required but not configured")
+
         url = urljoin(self.base_url, endpoint)
         
         # Merge headers
@@ -182,13 +222,17 @@ class UNHCRClient:
         if headers:
             request_headers.update(headers)
         
-        # Build retry strategy
+        # Build retry strategy. Retry transient transport failures as well as
+        # the custom exceptions raised for rate limits, server errors and timeouts.
         retry_strategy = AsyncRetrying(
             stop=stop_after_attempt(self.max_retries),
             wait=wait_exponential(multiplier=1, min=1, max=10),
             retry=retry_if_exception_type((
                 aiohttp.ClientError,
                 asyncio.TimeoutError,
+                UNHCRRateLimitError,
+                UNHCRServerError,
+                UNHCRTimeoutError,
             )),
             reraise=True,
         )
@@ -269,12 +313,16 @@ class UNHCRClient:
                 except asyncio.TimeoutError as e:
                     raise UNHCRTimeoutError(f"Request timeout: {e}")
                     
-            # Execute with retry
+            # Execute with retry. reraise=True makes the final attempt's
+            # exception propagate directly; RetryError is only a safety net.
             try:
                 result = await retry_strategy(make_request)
                 return result
             except RetryError as e:
-                raise UNHCRTimeoutError(f"Request failed after retries: {e}")
+                last_exc = e.last_attempt.exception() if e.last_attempt else None
+                if last_exc is not None:
+                    raise last_exc
+                raise UNHCRTimeoutError(f"Request failed after retries: {e}") from e
                 
         except aiohttp.ClientError as e:
             raise UNHCRAPIError(f"HTTP client error: {e}")
@@ -314,6 +362,7 @@ class UNHCRClient:
         framework: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Get catalog of indicators."""
+        page, page_size = self._validate_pagination(page, page_size)
         params = {
             "type": "data_series",
             "page": page,
@@ -339,11 +388,13 @@ class UNHCRClient:
     
     async def get_metadata(self, data_series_code: str) -> Dict[str, Any]:
         """Get metadata for a specific indicator."""
-        return await self.get(f"metadata/{data_series_code}")
+        return await self.get(f"metadata/{_validate_code(data_series_code)}")
     
     async def get_metadata_export(self, data_series_code: str, format: str = "csv") -> str:
         """Export metadata as CSV."""
-        result = await self.get(f"metadata/export/{data_series_code}", params={"format": format})
+        result = await self.get(
+            f"metadata/export/{_validate_code(data_series_code)}", params={"format": format}
+        )
         return result.get("data", "")
     
     async def get_data(
@@ -359,6 +410,7 @@ class UNHCRClient:
         c: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """Get data for a specific indicator."""
+        page, page_size = self._validate_pagination(page, page_size)
         params: Dict[str, Any] = {
             "page": page,
             "page_size": page_size,
@@ -378,15 +430,21 @@ class UNHCRClient:
             for key, value in c.items():
                 params[f"c[{key}]"] = value
         
-        return await self.get(f"data/{data_series_code}", params=params)
+        return await self.get(f"data/{_validate_code(data_series_code)}", params=params)
     
     async def get_data_export(self, data_series_code: str) -> str:
         """Export data as CSV."""
-        result = await self.get(f"data/export/{data_series_code}")
+        result = await self.get(f"data/export/{_validate_code(data_series_code)}")
         return result.get("data", "")
     
-    def _parse_csv_to_dicts(self, csv_data: str, limit: int = 100) -> List[Dict[str, Any]]:
-        """Parse CSV data into a list of dictionaries."""
+    def _parse_csv_to_dicts(
+        self, csv_data: str, limit: Optional[int] = None
+    ) -> List[Dict[str, Any]]:
+        """Parse CSV data into a list of dictionaries.
+
+        Parses the complete CSV so callers can paginate correctly.
+        ``limit`` caps the number of returned rows (None = all rows).
+        """
         if not csv_data or not csv_data.strip():
             return []
         
@@ -395,10 +453,9 @@ class UNHCRClient:
             csv_file = StringIO(csv_data)
             reader = csv.DictReader(csv_file)
             
-            # Convert rows to dictionaries and limit the number
             rows = []
             for i, row in enumerate(reader):
-                if i >= limit:
+                if limit is not None and i >= limit:
                     break
                 # Convert empty strings to None for cleaner output
                 clean_row = {k: v if v != '' else None for k, v in row.items()}
@@ -428,10 +485,12 @@ class UNHCRClient:
         with a server error, it falls back to the export endpoint and parses
         the CSV data into a structured format.
         """
+        page, page_size = self._validate_pagination(page, page_size)
+        code = _validate_code(data_series_code)
         try:
             # Try the standard data endpoint first
             return await self.get_data(
-                data_series_code=data_series_code,
+                data_series_code=code,
                 page=page,
                 page_size=page_size,
                 sort=sort,
@@ -442,44 +501,57 @@ class UNHCRClient:
                 c=c,
             )
         except UNHCRDataUnavailableError:
-            # Fall back to CSV export
-            logger.info(f"Falling back to CSV export for {data_series_code}")
+            # The CSV export contains ALL rows, so client-side pagination is
+            # exact for any page. Sorting and filters (sort/time_period/unit/c)
+            # cannot be applied to the export — refuse those rather than
+            # silently returning rows that ignore the caller's parameters.
+            if any([sort, time_period, unit, c]):
+                raise UNHCRDataUnavailableError(
+                    f"Data endpoint unavailable for {code} and CSV fallback does not "
+                    "support sort/time_period/unit/c filters. "
+                    "Retry without filters or use the CSV export directly."
+                )
+            # Fall back to CSV export (page 1, no filters only)
+            logger.info(f"Falling back to CSV export for {code}")
             try:
-                csv_data = await self.get_data_export(data_series_code)
+                csv_data = await self.get_data_export(code)
                 if csv_data:
-                    # Parse CSV and return structured data
-                    rows = self._parse_csv_to_dicts(csv_data, page_size)
+                    # Parse the full CSV so totals and pagination are correct
+                    all_rows = self._parse_csv_to_dicts(csv_data)
+                    total_rows = len(all_rows)
+                    rows = all_rows[(page - 1) * page_size : page * page_size]
                     return {
                         "query": {
-                            "data_series_code": data_series_code,
+                            "data_series_code": code,
                             "page": page,
-                            "page_size": len(rows),
+                            "page_size": page_size,
                             "fallback": True,
                             "source": "csv_export"
                         },
                         "data": rows,
-                        "total": len(rows),
+                        "total": total_rows,
                         "pagination": {
                             "page": page,
-                            "page_size": len(rows),
-                            "total_rows": len(rows),
-                            "total_pages": 1
+                            "page_size": page_size,
+                            "total_rows": total_rows,
+                            "total_pages": max(1, -(-total_rows // page_size)),
                         },
                         "fallback_used": True,
-                        "warning": "Data retrieved from CSV export as fallback. Some filtering options may not be applied."
+                        "warning": "Data retrieved from CSV export as fallback. "
+                                   "Sorting and filters were not applied."
                     }
                 else:
                     return {
-                        "query": {"data_series_code": data_series_code},
+                        "query": {"data_series_code": code},
                         "data": [],
                         "total": 0,
                         "error": "No data available",
                         "fallback_used": True
                     }
             except Exception as e:
-                logger.error(f"Fallback to CSV export failed for {data_series_code}: {e}")
+                logger.error(f"Fallback to CSV export failed for {code}: {e}")
                 return {
-                    "query": {"data_series_code": data_series_code},
+                    "query": {"data_series_code": code},
                     "data": [],
                     "total": 0,
                     "error": f"Data endpoint and fallback both failed: {e}",
@@ -487,9 +559,24 @@ class UNHCRClient:
                     "fallback_failed": True
                 }
     
+    async def get_catalog_item(self, code: str) -> Dict[str, Any]:
+        """
+        Look up a single catalog item by exact code.
+        
+        The upstream API has no catalog/{code} endpoint, so this searches the
+        catalog with q=<code> and returns the exact match, or
+        {"data": None, "found": False} when no item matches.
+        """
+        code = _validate_code(code)
+        result = await self.get_catalog(q=code, page=1, page_size=100)
+        for item in result.get("data", []):
+            if item.get("code") == code:
+                return {"data": item, "found": True, "code": code}
+        return {"data": None, "found": False, "code": code}
+    
     async def get_constraints(self, data_series_code: str) -> Dict[str, Any]:
         """Get available constraints for an indicator."""
-        return await self.get(f"constraints/{data_series_code}")
+        return await self.get(f"constraints/{_validate_code(data_series_code)}")
     
     async def get_health(self, detail: Optional[str] = None) -> Dict[str, Any]:
         """Get health status of the API."""

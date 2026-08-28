@@ -20,13 +20,17 @@ if str(src_path) not in sys.path:
 
 # Import the Azure Function App
 from unhcr_rdf_mcp.azure.host import app
+from unhcr_rdf_mcp.config import settings
 
 # Set Azure-specific configuration
 def configure_azure():
     """Configure Azure-specific settings."""
-    # Set default environment to production for Azure
+    # Set default environment to production for Azure. Updating os.environ
+    # alone is ineffective because the Settings instance is already cached;
+    # set the effective value on the loaded settings object as well.
     if "AZURE_FUNCTIONS_ENVIRONMENT" in os.environ:
         os.environ["ENVIRONMENT"] = "production"
+        settings.ENVIRONMENT = "production"
     
     # Configure logging for Azure
     os.environ["LOG_LEVEL"] = os.getenv("LOG_LEVEL", "INFO")

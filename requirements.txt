@@ -1,6 +1,6 @@
 # Azure Function App dependencies for UNHCR MCP Server
 
-# Core dependencies (from requirements.txt)
+# Core dependencies 
 fastmcp>=1.0.0
 aiohttp>=3.8.0
 pydantic>=2.0.0
@@ -16,15 +16,13 @@ azure-keyvault-secrets>=4.5.0
 # Required for Starlette ASGI compatibility
 starlette>=0.37.0
 
-# Note: mcp package removed to avoid conflicts with fastmcp
-# fastmcp already includes all necessary MCP protocol support
-
-# Optional: For better async support
+ 
+# For better async support
 anyio>=4.0.0
 httpx>=0.24.0
 
-# Optional: For JSON logging
+# For JSON logging
 json-logging>=1.0.0
 
-# Optional: For environment variable management
+# For environment variable management
 python-dotenv>=1.0.0

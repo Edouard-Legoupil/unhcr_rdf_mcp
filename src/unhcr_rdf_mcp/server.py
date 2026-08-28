@@ -180,15 +180,9 @@ class UNHCRServer:
             if self.client is None:
                 self.client = await get_client()
             
-            # Search for the specific code
-            result = await self.client.get_catalog(q=code, page_size=1)
-            
-            # Find the item with matching code
-            for item in result.get("data", []):
-                if item.get("code") == code:
-                    return {"data": item, "found": True}
-            
-            return {"data": None, "found": False, "message": f"Indicator {code} not found"}
+            # Search for the specific code (the upstream API has no
+            # catalog/{code} endpoint; the client searches and matches exactly)
+            return await self.client.get_catalog_item(code)
             
         except UNHCRBaseException as e:
             logger.error(f"Get catalog item failed: {e}")
@@ -508,8 +502,15 @@ class UNHCRServer:
             if filters_json:
                 try:
                     parsed_filters = json.loads(filters_json)
-                except Exception:
-                    pass
+                except json.JSONDecodeError as e:
+                    raise UNHCRValidationError(
+                        f"Invalid filters_json (not valid JSON): {e}"
+                    ) from e
+                if not isinstance(parsed_filters, dict):
+                    raise UNHCRValidationError(
+                        "Invalid filters_json: must be a JSON object of "
+                        "dimension -> value mappings"
+                    )
             sort_val = sort
 
             # Use fallback method if enabled

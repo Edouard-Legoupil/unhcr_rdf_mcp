@@ -5,19 +5,18 @@
       "samplingSettings": {
         "isEnabled": true,
         "excludedTypes": "Request"
-      }
+      },
+      "enableLiveMetrics": true
     }
   },
   "extensionBundle": {
     "id": "Microsoft.Azure.Functions.ExtensionBundle",
     "version": "[4.0.0, 5.0.0)"
   },
-  "concurrency": {
-    "dynamicConcurrencyEnabled": true,
-    "maxConcurrentRequests": 100,
-    "maxConcurrentInstances": 10
-  },
   "functionTimeout": "00:10:00",
+  "concurrency": {
+    "dynamicConcurrencyEnabled": true
+  },
   "healthMonitor": {
     "enabled": true,
     "healthCheckInterval": "00:00:30",

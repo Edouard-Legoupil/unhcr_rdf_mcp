@@ -19,8 +19,26 @@ import azure.functions as func
 from starlette.middleware.cors import CORSMiddleware
 
 from ..config import settings
-from ..client import UNHCRClient
+from ..client import get_client
 from ..server import get_server
+from ..exceptions import UNHCRValidationError, UNHCRNotFoundError, UNHCRBaseException
+from .rest_api import (
+    ALLOWED_ORIGINS,
+    DEFAULT_PAGE,
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    error_response,
+    not_supported_response,
+    origin_allowed,
+    parse_bool_param,
+    parse_int_param,
+    shape_catalog,
+    shape_catalog_item,
+    shape_constraints,
+    shape_data,
+    shape_metadata,
+    validate_code,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +48,10 @@ _http_app = None
 _asgi_middleware = None
 _startup_lock = asyncio.Lock()
 _startup_done = False
+# Event loop on which the ASGI lifespan startup last ran. The Functions worker
+# can recycle its event loop; when it does, the cached middleware (and the
+# aiohttp session bound to the old loop) must be rebuilt on the new loop.
+_startup_loop = None
 
 
 def get_mcp_app():
@@ -52,51 +74,59 @@ def get_asgi_middleware():
             stateless_http=True,
             json_response=True,
         )
-        # Add CORSMiddleware so Copilot Studio browser preflights succeed and Mcp-Session-Id is exposed
+        # Add CORSMiddleware so Copilot Studio browser preflights succeed and Mcp-Session-Id is exposed.
+        # Origins are restricted to the explicit allow-list; no "*" and no reflection.
         _http_app = CORSMiddleware(
             base_app,
-            allow_origins=[
-                "*",
-                # Microsoft Copilot Studio and related domains
-                "https://copilotstudio.microsoft.com",
-                "https://*.copilotstudio.microsoft.com",
-                "https://copilot.microsoft.com",
-                "https://*.copilot.microsoft.com",
-                "https://m365.cloud.microsoft",
-                "https://*.m365.cloud.microsoft",
-                # Claude AI domains
-                "https://claude.ai",
-                "https://*.claude.ai",
-                # Local development
-                "http://localhost:*",
-                "http://127.0.0.1:*",
-            ],
+            allow_origins=list(ALLOWED_ORIGINS),
             allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD"],
             allow_headers=["*"],
             expose_headers=["Mcp-Session-Id", "mcp-session-id", "Content-Type", "Content-Length"],
-            allow_credentials=True,
+            allow_credentials=False,
             max_age=86400,
         )
         _asgi_middleware = func.AsgiMiddleware(_http_app)
     return _asgi_middleware
 
 
+def _reset_asgi_state() -> None:
+    """Drop cached middleware/server/client state bound to a recycled event loop."""
+    global _server, _http_app, _asgi_middleware, _startup_lock, _startup_done, _startup_loop
+    logger.warning("Event loop changed; resetting ASGI middleware and client state")
+    _server = None
+    _http_app = None
+    _asgi_middleware = None
+    _startup_done = False
+    _startup_loop = None
+    _startup_lock = asyncio.Lock()
+    # The global aiohttp client session is bound to the dead loop; drop it
+    # without awaiting close (closing on a dead loop raises RuntimeError).
+    import unhcr_rdf_mcp.client as client_module
+    client_module._client = None
+
+
 async def ensure_asgi_startup():
     """Ensure FastMCP ASGI lifespan startup has executed on the current event loop."""
-    global _startup_done
+    global _startup_done, _startup_loop
+    running_loop = asyncio.get_running_loop()
+    if _startup_loop is not None and _startup_loop is not running_loop:
+        _reset_asgi_state()
     if not _startup_done:
         async with _startup_lock:
-            if not _startup_done:
-                middleware = get_asgi_middleware()
-                logger.info("Initializing FastMCP ASGI lifespan startup...")
-                await middleware.notify_startup()
-                _startup_done = True
+            if _startup_done:
+                return
+            middleware = get_asgi_middleware()
+            logger.info("Initializing FastMCP ASGI lifespan startup...")
+            await middleware.notify_startup()
+            _startup_done = True
+            _startup_loop = running_loop
 
 
 # Create the Azure Function App
 # Note: In Azure Functions v4 Python, HTTP functions are automatically prefixed with /api
-# So our /mcp route becomes /api/mcp, which is the standard Azure Functions behavior
-app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
+# So our /mcp route becomes /api/mcp, which is the standard Azure Functions behavior.
+# FUNCTION auth level requires the x-functions-key header (see host.json).
+app = func.FunctionApp(http_auth_level=func.AuthLevel.FUNCTION)
 
 
 @app.function_name(name="mcp")
@@ -144,15 +174,23 @@ async def mcp_handler(req: func.HttpRequest, context: func.Context) -> func.Http
             f"McpMethod={mcp_method} Headers={json.dumps(sanitized_headers)}"
         )
 
-        # 1. Explicit OPTIONS handling for Copilot Studio probes and CORS preflights
+        # 1. Explicit OPTIONS handling for Copilot Studio probes and CORS preflights.
+        # The origin must be on the explicit allow-list; never reflect it.
         if method == "OPTIONS":
-            origin = req.headers.get("origin", "*")
+            origin = req.headers.get("origin")
+            if not origin_allowed(origin):
+                logger.info(f"[MCP RESPONSE] Method=OPTIONS URL={url} Status=403 OriginDenied={origin}")
+                return func.HttpResponse(
+                    body=json.dumps({"error": "Origin not allowed"}),
+                    status_code=403,
+                    mimetype="application/json",
+                )
             ac_req_headers = req.headers.get(
                 "access-control-request-headers",
-                "content-type, mcp-session-id, accept, authorization, x-requested-with"
+                "content-type, mcp-session-id, accept, authorization, x-requested-with, x-functions-key"
             )
             headers = {
-                "Access-Control-Allow-Origin": origin if origin != "*" else "*",
+                "Access-Control-Allow-Origin": origin,
                 "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS, HEAD",
                 "Access-Control-Allow-Headers": ac_req_headers,
                 "Access-Control-Expose-Headers": "Mcp-Session-Id, mcp-session-id, Content-Type",
@@ -160,9 +198,7 @@ async def mcp_handler(req: func.HttpRequest, context: func.Context) -> func.Http
                 "Allow": "GET, POST, PUT, DELETE, OPTIONS, HEAD",
                 "Content-Type": "text/plain; charset=utf-8",
             }
-            if origin != "*":
-                headers["Vary"] = "Origin"
-                headers["Access-Control-Allow-Credentials"] = "true"
+            # API-key auth is used instead of cookies; credentials are not allowed.
 
             logger.info(f"[MCP RESPONSE] Method={method} URL={url} Status=200 Headers={headers}")
             return func.HttpResponse(body="OK", status_code=200, headers=headers)
@@ -209,8 +245,10 @@ async def health_handler(req: func.HttpRequest, context: func.Context) -> func.H
     Accessible at /api/health
     """
     try:
-        async with UNHCRClient() as client:
-            health = await client.get_health()
+        # Reuse the shared client session instead of creating a new
+        # TCPConnector + ClientSession on every health check.
+        client = await get_client()
+        health = await client.get_health()
         
         body = {
             "status": "healthy",
@@ -618,4 +656,198 @@ async def well_known_openapi_handler(req: func.HttpRequest, context: func.Contex
             mimetype="application/json",
             headers={"Access-Control-Allow-Origin": "*"}
         )
+
+
+# ==================== REST BRIDGE ROUTES ====================
+#
+# Plain REST endpoints consumed by the gateway
+# (src/unhcr_opendata_gateway/clients/rdf_client.py). Shapes are produced by
+# the pure helpers in .rest_api. Errors follow the gateway contract:
+#   400 bad params / 404 not found / 501 not supported / 502 upstream failure.
+
+
+def _json_response(body: Any, status_code: int = 200) -> func.HttpResponse:
+    """Build a JSON HttpResponse from a plain dict."""
+    return func.HttpResponse(
+        body=json.dumps(body),
+        status_code=status_code,
+        mimetype="application/json",
+    )
+
+
+def _error_response(message: str, status_code: int) -> func.HttpResponse:
+    """Build an error HttpResponse per the gateway contract."""
+    return _json_response(error_response(message), status_code)
+
+
+@app.function_name(name="countries")
+@app.route(route="countries", methods=["GET"])
+async def countries_handler(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
+    """
+    List of countries. The upstream API has no /countries endpoint, so this
+    route reports 501 rather than fabricating a list.
+    Accessible at /api/countries
+    """
+    return _json_response(not_supported_response(), 501)
+
+
+@app.function_name(name="datasets")
+@app.route(route="datasets", methods=["GET"])
+async def datasets_handler(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
+    """
+    List of datasets. The upstream API has no /datasets endpoint, so this
+    route reports 501 rather than fabricating a list.
+    Accessible at /api/datasets
+    """
+    return _json_response(not_supported_response(), 501)
+
+
+@app.function_name(name="topics")
+@app.route(route="topics", methods=["GET"])
+async def topics_handler(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
+    """
+    List of topics. The upstream API has no /topics endpoint, so this route
+    reports 501 rather than fabricating a list.
+    Accessible at /api/topics
+    """
+    return _json_response(not_supported_response(), 501)
+
+
+@app.function_name(name="regions")
+@app.route(route="regions", methods=["GET"])
+async def regions_handler(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
+    """
+    List of regions. The upstream API has no /regions endpoint, so this route
+    reports 501 rather than fabricating a list.
+    Accessible at /api/regions
+    """
+    return _json_response(not_supported_response(), 501)
+
+
+@app.function_name(name="catalog")
+@app.route(route="catalog", methods=["GET"])
+async def catalog_handler(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
+    """
+    Indicator catalog search.
+    Accessible at /api/catalog
+    """
+    try:
+        page = parse_int_param(req.params.get("page"), "page", DEFAULT_PAGE)
+        page_size = parse_int_param(
+            req.params.get("page_size"), "page_size", DEFAULT_PAGE_SIZE, maximum=MAX_PAGE_SIZE
+        )
+        client = await get_client()
+        result = await client.get_catalog(
+            q=req.params.get("q"),
+            page=page,
+            page_size=page_size,
+            dataset=req.params.get("dataset"),
+            topic=req.params.get("topic"),
+            country=req.params.get("country"),
+            region=req.params.get("region"),
+            pop_type=req.params.get("pop_type"),
+            framework=req.params.get("framework"),
+        )
+        return _json_response(shape_catalog(result, page, page_size))
+    except UNHCRValidationError as e:
+        return _error_response(str(e), 400)
+    except UNHCRBaseException as e:
+        logger.error(f"Catalog route failed: {e}", exc_info=True)
+        return _error_response(str(e), 502)
+
+
+@app.function_name(name="catalog_item")
+@app.route(route="catalog/{code}", methods=["GET"])
+async def catalog_item_handler(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
+    """
+    Single catalog item by exact code.
+    Accessible at /api/catalog/{code}
+    """
+    try:
+        code = validate_code(req.route_params.get("code"))
+        client = await get_client()
+        result = await client.get_catalog_item(code)
+        return _json_response(shape_catalog_item(result, code))
+    except UNHCRValidationError as e:
+        return _error_response(str(e), 400)
+    except UNHCRBaseException as e:
+        logger.error(f"Catalog item route failed: {e}", exc_info=True)
+        return _error_response(str(e), 502)
+
+
+@app.function_name(name="metadata")
+@app.route(route="metadata/{code}", methods=["GET"])
+async def metadata_handler(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
+    """
+    Indicator metadata.
+    Accessible at /api/metadata/{code}
+    """
+    try:
+        code = validate_code(req.route_params.get("code"))
+        client = await get_client()
+        result = await client.get_metadata(code)
+        return _json_response(shape_metadata(result, code))
+    except UNHCRValidationError as e:
+        return _error_response(str(e), 400)
+    except UNHCRNotFoundError as e:
+        return _error_response(str(e), 404)
+    except UNHCRBaseException as e:
+        logger.error(f"Metadata route failed: {e}", exc_info=True)
+        return _error_response(str(e), 502)
+
+
+@app.function_name(name="data")
+@app.route(route="data/{code}", methods=["GET"])
+async def data_handler(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
+    """
+    Indicator data rows.
+    Accessible at /api/data/{code}
+    """
+    try:
+        code = validate_code(req.route_params.get("code"))
+        page = parse_int_param(req.params.get("page"), "page", DEFAULT_PAGE)
+        page_size = parse_int_param(
+            req.params.get("page_size"), "page_size", DEFAULT_PAGE_SIZE, maximum=MAX_PAGE_SIZE
+        )
+        footnotes = parse_bool_param(req.params.get("footnotes"), "footnotes", False)
+        client = await get_client()
+        result = await client.get_data(
+            data_series_code=code,
+            page=page,
+            page_size=page_size,
+            sort=req.params.get("sort"),
+            time_period=req.params.get("time_period"),
+            unit=req.params.get("unit"),
+            dimensions=req.params.get("dimensions"),
+            footnotes=footnotes,
+        )
+        return _json_response(shape_data(result))
+    except UNHCRValidationError as e:
+        return _error_response(str(e), 400)
+    except UNHCRNotFoundError as e:
+        return _error_response(str(e), 404)
+    except UNHCRBaseException as e:
+        logger.error(f"Data route failed: {e}", exc_info=True)
+        return _error_response(str(e), 502)
+
+
+@app.function_name(name="constraints")
+@app.route(route="constraints/{code}", methods=["GET"])
+async def constraints_handler(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
+    """
+    Indicator filter constraints.
+    Accessible at /api/constraints/{code}
+    """
+    try:
+        code = validate_code(req.route_params.get("code"))
+        client = await get_client()
+        result = await client.get_constraints(code)
+        return _json_response(shape_constraints(result, code))
+    except UNHCRValidationError as e:
+        return _error_response(str(e), 400)
+    except UNHCRNotFoundError as e:
+        return _error_response(str(e), 404)
+    except UNHCRBaseException as e:
+        logger.error(f"Constraints route failed: {e}", exc_info=True)
+        return _error_response(str(e), 502)
 
