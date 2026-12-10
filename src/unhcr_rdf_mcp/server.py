@@ -5,27 +5,17 @@ Main FastMCP server implementation that exposes UNHCR API functionality
 as MCP tools for LLM applications.
 """
 
+import csv
 import json
 import logging
 from contextlib import asynccontextmanager
-from typing import Any, Dict, List, Optional, Union
+from io import StringIO
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastmcp import FastMCP, Context
-from fastmcp.tools import Tool
-from pydantic import BaseModel, Field
 
 from .config import settings
-from .client import UNHCRClient, get_client, close_client
-from .models import (
-    CatalogItem,
-    CatalogRequest,
-    DataQueryRequest,
-    IndicatorMetadata,
-    DataResponse,
-    ConstraintsResponse,
-    HealthStatus,
-    MetadataResponse,
-)
+from .client import UNHCRClient, get_client
 from .exceptions import (
     UNHCRBaseException,
     UNHCRNotFoundError,
@@ -38,6 +28,38 @@ logger = logging.getLogger(__name__)
 # The upstream catalog API rejects page_size > 100 with HTTP 400, so bulk
 # catalog scans must page at that cap instead of asking for one huge page.
 CATALOG_PAGE_SIZE = 100
+
+# The complete CSV for a single indicator can exceed 800 KB, which is unusable
+# as a tool result for an LLM. Exports are capped unless the caller opts out.
+EXPORT_MAX_ROWS = 250
+
+
+def _limit_csv_rows(csv_text: str, max_rows: int) -> Tuple[str, int, int]:
+    """Trim a CSV to ``max_rows`` data rows, keeping the header intact.
+
+    Returns ``(limited_csv, kept_rows, total_rows)``. Rows are re-serialised
+    through the csv module rather than split on newlines, so quoted fields
+    containing newlines survive the round trip.
+    """
+    reader = csv.reader(StringIO(csv_text))
+    buffer = StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+
+    kept = 0
+    total = 0
+    header_pending = True
+
+    for row in reader:
+        if header_pending:
+            writer.writerow(row)
+            header_pending = False
+            continue
+        total += 1
+        if kept < max_rows:
+            writer.writerow(row)
+            kept += 1
+
+    return buffer.getvalue(), kept, total
 
 
 class UNHCRServer:
@@ -475,26 +497,52 @@ class UNHCRServer:
             logger.error(f"Get indicator data failed: {e}")
             raise
     
-    async def export_indicator_data(self, ctx: Context, code: str) -> str:
+    async def export_indicator_data(
+        self,
+        ctx: Context,
+        code: str,
+        max_rows: int = EXPORT_MAX_ROWS,
+    ) -> str:
         """
-        Export complete indicator dataset as CSV.
-        
-        Note: This streams the complete dataset and may be large.
-        For very large datasets, consider using pagination instead.
-        
+        Export indicator data as CSV.
+
+        The result is capped at ``max_rows`` data rows (default 250) so it stays
+        usable as a tool result. When the dataset is larger the CSV is truncated
+        and a trailing ``# truncated: ...`` comment reports how many rows were
+        withheld. Pass ``max_rows=0`` for the complete dataset.
+
         Args:
             code: The indicator data series code
-            
+            max_rows: Maximum data rows to return; 0 returns everything
+
         Returns:
             CSV content as string
         """
+        if max_rows < 0:
+            raise UNHCRValidationError(
+                f"max_rows must be 0 or greater, got {max_rows!r}"
+            )
+
         try:
             if self.client is None:
                 self.client = await get_client()
-            
+
             csv_data = await self.client.get_data_export(code)
-            return csv_data
-            
+            if not isinstance(csv_data, str):
+                csv_data = str(csv_data)
+
+            if not max_rows:
+                return csv_data
+
+            limited, kept, total = _limit_csv_rows(csv_data, max_rows)
+            if kept < total:
+                limited += (
+                    f"# truncated: returned {kept} of {total} data rows. "
+                    "Use get_indicator_data for paginated access, or pass "
+                    "max_rows=0 to export the complete dataset.\n"
+                )
+            return limited
+
         except UNHCRNotFoundError:
             return f"Indicator {code} not found"
         except UNHCRBaseException as e:
@@ -519,7 +567,10 @@ class UNHCRServer:
         
         Args:
             code: The indicator data series code
-            filters_json: SDMX filters as JSON string (e.g., '{"REF_AREA_ADM0": "ARG,BRA", "POP_TYPE": "_T"}')
+            filters_json: SDMX filters as a JSON object mapping dimension ->
+                comma-separated values, e.g. '{"ref_area_adm0": "KEN,PAK"}'.
+                Valid dimensions and values come from list_dimension_values;
+                the API rejects values that do not exist for the indicator.
             page: Page number (1-indexed)
             page_size: Rows per page (max 100)
             sort: Sort fields
@@ -628,33 +679,41 @@ class UNHCRServer:
     ) -> List[Dict[str, Any]]:
         """
         List valid values for a specific dimension of an indicator.
-        
+
+        Dimension names are the snake_case keys the API uses, for example
+        "ref_area_adm0", "pop_type", "age" or "setting". Matching is
+        case-insensitive.
+
         Args:
             code: The indicator data series code
-            dimension: The dimension name (e.g., "REF_AREA_ADM0", "POP_TYPE")
-            
+            dimension: The dimension name (e.g., "ref_area_adm0", "pop_type")
+
         Returns:
             List of valid values with labels and hierarchy information
+
+        Raises:
+            UNHCRValidationError: if the indicator has no such dimension; the
+                message lists the valid ones rather than returning an empty
+                list that looks like "no data".
         """
-        try:
-            if self.client is None:
-                self.client = await get_client()
-            
-            result = await self.client.get_constraints(code)
-            
-            # Find the dimension
-            dimensions = result.get("data", {}).get("dimensions", [])
-            for dim in dimensions:
-                if dim.get("dimension") == dimension:
-                    return dim.get("values", [])
-            
-            return []
-            
-        except UNHCRNotFoundError:
-            return []
-        except UNHCRBaseException as e:
-            logger.error(f"List dimension values failed: {e}")
-            raise
+        if self.client is None:
+            self.client = await get_client()
+
+        result = await self.client.get_constraints(code)
+        dimensions = result.get("data", {}).get("dimensions", [])
+
+        wanted = str(dimension).strip().lower()
+        for dim in dimensions:
+            if str(dim.get("dimension", "")).lower() == wanted:
+                return dim.get("values", [])
+
+        available = sorted(
+            str(dim.get("dimension")) for dim in dimensions if dim.get("dimension")
+        )
+        raise UNHCRValidationError(
+            f"Unknown dimension {dimension!r} for indicator {code!r}. "
+            f"Valid dimensions: {', '.join(available) or 'none reported'}."
+        )
     
     # ==================== HEALTH & INFO TOOLS ====================
     

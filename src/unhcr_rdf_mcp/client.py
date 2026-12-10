@@ -11,9 +11,8 @@ import logging
 import csv
 import re
 from io import StringIO
-from contextlib import asynccontextmanager
-from typing import Any, Dict, List, Optional, Union
-from urllib.parse import urlencode, urljoin
+from typing import Any, Dict, List, Optional
+from urllib.parse import urljoin
 
 import aiohttp
 from aiohttp import ClientSession, ClientTimeout, TCPConnector
@@ -209,8 +208,6 @@ class UNHCRClient:
             UNHCRTimeoutError: For timeout errors
             UNHCRRateLimitError: For rate limit errors
         """
-        import time
-
         # Fail fast when an API key is required but none is configured.
         if self.require_api_key and not self.api_key:
             raise UNHCRAPIError("API key required but not configured")

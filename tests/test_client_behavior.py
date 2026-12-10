@@ -458,3 +458,121 @@ class TestUpstream400Mapping:
                 await client.get("catalog", params={"page_size": 1000})
 
         assert "page_size" in str(exc.value)
+
+
+class TestExportRowCap:
+    """export_indicator_data must stay LLM-sized unless the caller opts out."""
+
+    @staticmethod
+    def _csv(rows: int) -> str:
+        body = "".join(f"{2000 + i},{i}\n" for i in range(rows))
+        return "time_period,obs_value\n" + body
+
+    @pytest.mark.asyncio
+    async def test_default_cap_truncates_with_footer(self):
+        server = UNHCRServer()
+        client = MagicMock()
+        client.get_data_export = AsyncMock(return_value=self._csv(300))
+        server.client = client
+
+        result = await server.export_indicator_data(ctx=None, code="TEST001")
+
+        lines = result.rstrip("\n").split("\n")
+        assert lines[0] == "time_period,obs_value"
+        assert sum(1 for ln in lines if ln and not ln.startswith("#")) == 251  # header + 250
+        assert "# truncated: returned 250 of 300 data rows" in result
+        assert "max_rows=0" in result
+
+    @pytest.mark.asyncio
+    async def test_zero_returns_complete_dataset(self):
+        server = UNHCRServer()
+        full = self._csv(300)
+        client = MagicMock()
+        client.get_data_export = AsyncMock(return_value=full)
+        server.client = client
+
+        assert await server.export_indicator_data(ctx=None, code="TEST001", max_rows=0) == full
+
+    @pytest.mark.asyncio
+    async def test_small_dataset_has_no_footer(self):
+        server = UNHCRServer()
+        client = MagicMock()
+        client.get_data_export = AsyncMock(return_value=self._csv(3))
+        server.client = client
+
+        result = await server.export_indicator_data(ctx=None, code="TEST001")
+
+        assert "# truncated" not in result
+        assert sum(1 for ln in result.rstrip("\n").split("\n") if ln) == 4
+
+    @pytest.mark.asyncio
+    async def test_negative_max_rows_rejected(self):
+        server = UNHCRServer()
+        with pytest.raises(UNHCRValidationError):
+            await server.export_indicator_data(ctx=None, code="TEST001", max_rows=-1)
+
+    def test_quoted_newlines_survive_truncation(self):
+        from unhcr_rdf_mcp.server import _limit_csv_rows
+
+        text = 'label,value\n"line one\nline two",1\nplain,2\n'
+        limited, kept, total = _limit_csv_rows(text, 1)
+
+        assert (kept, total) == (1, 2)
+        assert '"line one\nline two",1' in limited
+
+
+class TestListDimensionValues:
+    """Dimension lookups must not fail silently."""
+
+    CONSTRAINTS = {
+        "data": {
+            "dimensions": [
+                {"dimension": "pop_type", "values": [{"code": "REF"}]},
+                {"dimension": "ref_area_adm0", "values": [{"code": "SYR"}]},
+            ]
+        }
+    }
+
+    @staticmethod
+    def _server() -> UNHCRServer:
+        server = UNHCRServer()
+        client = MagicMock()
+        client.get_constraints = AsyncMock(return_value=TestListDimensionValues.CONSTRAINTS)
+        server.client = client
+        return server
+
+    @pytest.mark.asyncio
+    async def test_matches_case_insensitively(self):
+        server = self._server()
+
+        assert await server.list_dimension_values(
+            ctx=None, code="AcuteMalnutrition", dimension="REF_AREA_ADM0"
+        ) == [{"code": "SYR"}]
+        assert await server.list_dimension_values(
+            ctx=None, code="AcuteMalnutrition", dimension="Pop_Type"
+        ) == [{"code": "REF"}]
+
+    @pytest.mark.asyncio
+    async def test_unknown_dimension_names_the_valid_ones(self):
+        server = self._server()
+
+        with pytest.raises(UNHCRValidationError) as exc:
+            await server.list_dimension_values(
+                ctx=None, code="AcuteMalnutrition", dimension="ref_area"
+            )
+
+        message = str(exc.value)
+        assert "ref_area" in message
+        assert "pop_type" in message and "ref_area_adm0" in message
+
+    @pytest.mark.asyncio
+    async def test_missing_indicator_propagates(self):
+        server = UNHCRServer()
+        client = MagicMock()
+        client.get_constraints = AsyncMock(side_effect=UNHCRNotFoundError("nope", status_code=404))
+        server.client = client
+
+        with pytest.raises(UNHCRNotFoundError):
+            await server.list_dimension_values(
+                ctx=None, code="NoSuchIndicator", dimension="pop_type"
+            )

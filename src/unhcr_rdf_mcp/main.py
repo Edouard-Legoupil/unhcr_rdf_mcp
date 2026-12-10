@@ -8,8 +8,6 @@ import argparse
 import asyncio
 import logging
 import sys
-from pathlib import Path
-from typing import Optional
 
 import uvicorn
 
@@ -63,19 +61,23 @@ def setup_logging(log_level: str = "INFO", log_format: str = "json") -> None:
 
 
 async def test_connection() -> bool:
-    """Test connection to UNHCR API."""
+    """Test connection to UNHCR API and report the result on stdout."""
     try:
         client = UNHCRClient()
         async with client:
             # Test health endpoint
             health = await client.get_health()
-            logger.info(f"Connection test successful: {health.get('status', 'unknown')}")
+            status = health.get("status", "unknown")
+            logger.info(f"Connection test successful: {status}")
+            print(f"API connection OK: {status} ({client.base_url})")
             return True
     except UNHCRBaseException as e:
         logger.error(f"Connection test failed: {e}")
+        print(f"API connection FAILED: {e}")
         return False
     except Exception as e:
         logger.error(f"Unexpected error during connection test: {e}")
+        print(f"API connection FAILED: {type(e).__name__}: {e}")
         return False
 
 

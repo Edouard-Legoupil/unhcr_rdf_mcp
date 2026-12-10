@@ -3,7 +3,6 @@ Tests for Azure Function App integration.
 """
 
 import os
-import sys
 import pytest
 from pathlib import Path
 from unittest.mock import patch, MagicMock, AsyncMock
@@ -258,7 +257,6 @@ class TestAzureDependencies:
     
     def test_azure_requirements_file(self):
         """Test that Azure requirements file exists and has correct content."""
-        import os
         from pathlib import Path
         
         req_file = Path(__file__).parent.parent / "requirements-azure.txt"
@@ -275,7 +273,6 @@ class TestAzureDependencies:
     
     def test_azure_dockerfile(self):
         """Test that Azure Dockerfile exists."""
-        import os
         from pathlib import Path
         
         dockerfile = Path(__file__).parent.parent / "Dockerfile.azure"
@@ -291,7 +288,6 @@ class TestAzureDependencies:
     
     def test_azure_host_json(self):
         """Test that host.json exists."""
-        import os
         from pathlib import Path
         
         host_json = Path(__file__).parent.parent / "host.json"
@@ -309,18 +305,38 @@ class TestAzureDependencies:
         assert "logging" in host_config
         assert "extensionBundle" in host_config
     
-    def test_azure_host_json_api_key_auth(self):
-        """Test that host.json enables function API key auth."""
-        import json
-        from pathlib import Path
-        
-        host_json = Path(__file__).parent.parent / "host.json"
-        with open(host_json, 'r') as f:
-            host_config = json.loads(f.read())
-        
-        auth = host_config.get("auth", {})
-        assert auth.get("apiKey", {}).get("enabled") is True
-        assert auth.get("apiKey", {}).get("keyName") == "x-functions-key"
+    def test_http_functions_require_function_key(self):
+        """Every HTTP function must stay behind function-key auth.
+
+        Azure Functions does not read API-key settings from host.json (keys are
+        managed through ARM / the portal), so the guarantee lives in the auth
+        level the FunctionApp is constructed with. This asserts that level is
+        FUNCTION and that no HTTP trigger overrides it to something weaker.
+
+        Triggers are inspected through the registered builders rather than
+        ``get_functions()``: that call builds the functions and is not
+        idempotent on azure-functions >= 1.21 (a second call raises a duplicate
+        name error), which makes it unusable from a test suite.
+        """
+        from unhcr_rdf_mcp.azure.host import app
+
+        assert app.auth_level == func.AuthLevel.FUNCTION
+
+        builders = getattr(app, "_function_builders", [])
+        assert builders, "expected the app to register HTTP functions"
+
+        http_triggers = [
+            fb._function.get_trigger()
+            for fb in builders
+            if type(fb._function.get_trigger()).__name__ == "HttpTrigger"
+        ]
+        assert http_triggers, "expected the app to register HTTP triggers"
+
+        for trigger in http_triggers:
+            # None means "inherit the app default", which is FUNCTION above.
+            assert trigger.auth_level in (None, func.AuthLevel.FUNCTION), (
+                f"a route widens auth to {trigger.auth_level}"
+            )
 
 
 @pytest.mark.skipif(not AZURE_AVAILABLE, reason="azure-functions not installed")
