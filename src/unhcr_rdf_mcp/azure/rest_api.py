@@ -20,7 +20,9 @@ CODE_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 
 DEFAULT_PAGE = 1
 DEFAULT_PAGE_SIZE = 20
-MAX_PAGE_SIZE = 1000
+# The upstream RDF API rejects page_size > 100, so accepting more here would
+# only produce an upstream 400 (or silently empty data on older clients).
+MAX_PAGE_SIZE = 100
 
 # Explicit allow-list for browser CORS. No wildcard "*", no origin reflection.
 ALLOWED_ORIGINS: Tuple[str, ...] = (

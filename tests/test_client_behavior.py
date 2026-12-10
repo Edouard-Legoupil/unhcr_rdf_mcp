@@ -365,3 +365,96 @@ class TestExactCodeLookup:
             result = await client.get_catalog_item("AcuteMalnutrition")
 
         assert result["found"] is False
+
+
+class TestCatalogSnapshotPaging:
+    """Bulk catalog tools must page at the API cap instead of asking for 1000."""
+
+    @pytest.mark.asyncio
+    async def test_list_datasets_pages_at_cap(self):
+        server = UNHCRServer()
+        pages = {
+            1: {"data": [{"code": "A", "dataset": "POP"}], "pagination": {"total_pages": 2}},
+            2: {"data": [{"code": "B", "dataset": "SUR"}], "pagination": {"total_pages": 2}},
+        }
+        client = MagicMock()
+        client.get_catalog = AsyncMock(side_effect=lambda page, page_size: pages[page])
+        server.client = client
+
+        result = await server.list_datasets(ctx=None)
+
+        assert result == ["POP", "SUR"]
+        assert [c.kwargs["page_size"] for c in client.get_catalog.await_args_list] == [100, 100]
+        assert [c.kwargs["page"] for c in client.get_catalog.await_args_list] == [1, 2]
+
+    @pytest.mark.asyncio
+    async def test_never_requests_oversized_page(self):
+        """page_size above the upstream cap would return an error body, not data."""
+        server = UNHCRServer()
+        calls = []
+
+        async def fake_get_catalog(page, page_size):
+            calls.append(page_size)
+            return {"data": [], "facets": [], "pagination": {"total_pages": 1}}
+
+        client = MagicMock()
+        client.get_catalog = AsyncMock(side_effect=fake_get_catalog)
+        server.client = client
+
+        for method in (
+            server.list_datasets,
+            server.list_topics,
+            server.list_countries,
+            server.list_regions,
+        ):
+            await method(ctx=None)
+
+        assert calls, "expected at least one catalog request"
+        assert all(size <= 100 for size in calls), calls
+
+    @pytest.mark.asyncio
+    async def test_facets_survive_snapshot(self):
+        """Countries/regions come from facets, which must reach the tools intact."""
+        server = UNHCRServer()
+        client = MagicMock()
+        client.get_catalog = AsyncMock(
+            return_value={
+                "data": [],
+                "facets": [
+                    {"key": "country", "values": [{"code": "SYR"}, {"code": "AFG"}]},
+                    {"key": "region", "values": [{"code": "RBMENA"}]},
+                ],
+                "pagination": {"total_pages": 1},
+            }
+        )
+        server.client = client
+
+        assert await server.list_countries(ctx=None) == ["AFG", "SYR"]
+        assert await server.list_regions(ctx=None) == ["RBMENA"]
+
+
+class TestUpstream400Mapping:
+    """A 400 from the upstream API must raise, not masquerade as empty data."""
+
+    @pytest.mark.asyncio
+    async def test_400_raises_validation_error(self):
+        client = make_client()
+        response = MagicMock()
+        response.status = 400
+        response.text = AsyncMock(
+            return_value='{"error":{"message":"query.page_size: Input should be less than or equal to 100"}}'
+        )
+        response.headers = {"Content-Type": "application/json"}
+        response.json = AsyncMock(return_value={"error": {"status": 400}})
+        response.__aenter__ = AsyncMock(return_value=response)
+        response.__aexit__ = AsyncMock(return_value=False)
+
+        session = MagicMock()
+        session.request = MagicMock(return_value=response)
+        with patch.object(
+            client, "_ensure_session", new_callable=AsyncMock, return_value=session
+        ), patch.object(client, "_check_rate_limit", new_callable=AsyncMock):
+            with pytest.raises(UNHCRValidationError) as exc:
+                await client.get("catalog", params={"page_size": 1000})
+
+        assert "page_size" in str(exc.value)

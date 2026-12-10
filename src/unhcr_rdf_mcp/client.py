@@ -275,6 +275,16 @@ class UNHCRClient:
                                 status_code=404,
                             )
                         
+                        # Check for rejected parameters. The upstream API
+                        # returns 400 with an error body; parsing that as a
+                        # success payload would surface as silent empty results.
+                        if response.status == 400:
+                            error_text = await response.text()
+                            raise UNHCRValidationError(
+                                f"API rejected the request: {error_text}",
+                                status_code=400,
+                            )
+
                         # Check for validation errors
                         if response.status == 422:
                             error_data = await response.json()

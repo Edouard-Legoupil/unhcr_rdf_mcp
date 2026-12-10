@@ -15,6 +15,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir --user -r requirements.txt
 
+# Install the project itself so `python -m unhcr_rdf_mcp` resolves from the
+# image's site-packages rather than relying on a working directory on sys.path.
+COPY pyproject.toml README.md ./
+COPY src ./src
+RUN pip install --no-cache-dir --user --no-deps .
+
 # Production stage
 FROM python:3.11-slim
 
@@ -44,9 +50,10 @@ ENV PYTHONUNBUFFERED=1 \
 # Expose port
 EXPOSE 8000
 
-# Health check
+# Health check verifies the port is accepting connections; the HTTP surface
+# only exposes the MCP endpoint at /mcp.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD python -c "import httpx; httpx.get('http://localhost:8000/health').raise_for_status()" || exit 1
+    CMD python -c "import socket; socket.create_connection(('127.0.0.1', 8000), 5).close()" || exit 1
 
 # Run the server
-CMD ["python", "-m", "unhcr_mcp.main", "run", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "unhcr_rdf_mcp.main", "run", "--host", "0.0.0.0", "--port", "8000"]

@@ -35,6 +35,10 @@ from .exceptions import (
 
 logger = logging.getLogger(__name__)
 
+# The upstream catalog API rejects page_size > 100 with HTTP 400, so bulk
+# catalog scans must page at that cap instead of asking for one huge page.
+CATALOG_PAGE_SIZE = 100
+
 
 class UNHCRServer:
     """UNHCR Refugee Data Portal MCP Server."""
@@ -107,6 +111,36 @@ class UNHCRServer:
         self.app.add_tool(self.get_catalog_resource)
         self.app.add_tool(self.get_indicator_resource)
     
+    async def _catalog_snapshot(self) -> Dict[str, Any]:
+        """
+        Fetch the whole indicator catalog, paging at the API's page-size cap.
+
+        The catalog endpoint rejects page_size over 100, so a single oversized
+        request would come back as an error body with no ``data``. This walks
+        the pagination instead and merges the rows, keeping the first page's
+        facets (which describe the whole result set, not the page).
+        """
+        if self.client is None:
+            self.client = await get_client()
+
+        first = await self.client.get_catalog(page=1, page_size=CATALOG_PAGE_SIZE)
+        items: List[Dict[str, Any]] = list(first.get("data") or [])
+        pagination = first.get("pagination") or {}
+        total_pages = pagination.get("total_pages")
+
+        if isinstance(total_pages, int) and total_pages > 1:
+            for page in range(2, total_pages + 1):
+                nxt = await self.client.get_catalog(
+                    page=page, page_size=CATALOG_PAGE_SIZE
+                )
+                items.extend(nxt.get("data") or [])
+
+        return {
+            "data": items,
+            "facets": first.get("facets") or [],
+            "pagination": pagination,
+        }
+
     # ==================== CATALOG TOOLS ====================
     
     async def search_catalog(
@@ -199,7 +233,7 @@ class UNHCRServer:
             if self.client is None:
                 self.client = await get_client()
             
-            result = await self.client.get_catalog(page_size=1000)
+            result = await self._catalog_snapshot()
             datasets = set()
             
             for item in result.get("data", []):
@@ -223,7 +257,7 @@ class UNHCRServer:
             if self.client is None:
                 self.client = await get_client()
             
-            result = await self.client.get_catalog(page_size=1000)
+            result = await self._catalog_snapshot()
             topics = set()
             
             for item in result.get("data", []):
@@ -253,7 +287,7 @@ class UNHCRServer:
             if self.client is None:
                 self.client = await get_client()
             
-            result = await self.client.get_catalog(page_size=1000)
+            result = await self._catalog_snapshot()
             countries = set()
             
             # Extract countries from facets if available
@@ -280,7 +314,7 @@ class UNHCRServer:
             if self.client is None:
                 self.client = await get_client()
             
-            result = await self.client.get_catalog(page_size=1000)
+            result = await self._catalog_snapshot()
             regions = set()
             
             # Extract regions from facets if available

@@ -13,7 +13,7 @@ from typing import Optional
 
 import uvicorn
 
-from .server import app, get_server
+from .server import get_server
 from .config import settings
 from .client import UNHCRClient
 from .exceptions import UNHCRBaseException
@@ -28,13 +28,24 @@ def setup_logging(log_level: str = "INFO", log_format: str = "json") -> None:
     if log_format == "json":
         try:
             import json_logging
+
+            # json-logging 2.x renamed JSONFormatter to JSONLogFormatter.
+            formatter_cls = getattr(
+                json_logging,
+                "JSONLogFormatter",
+                getattr(json_logging, "JSONFormatter", None),
+            )
+            if formatter_cls is None:
+                raise ImportError("json_logging exposes no JSON formatter")
             json_logging.init_non_web()
             handler = logging.StreamHandler()
-            handler.setFormatter(json_logging.JSONFormatter())
+            handler.setFormatter(formatter_cls())
             logging.getLogger().handlers.clear()
             logging.getLogger().addHandler(handler)
-        except ImportError:
-            # Fall back to text logging if json_logging not available
+            logging.getLogger().setLevel(level)
+        except (ImportError, AttributeError, TypeError):
+            # Fall back to text logging if json_logging is missing or has an
+            # incompatible API.
             logging.basicConfig(
                 level=level,
                 format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -76,18 +87,27 @@ async def list_tools() -> None:
     print("Available UNHCR MCP Tools:")
     print("=" * 50)
     
-    # Get all registered tools
-    tools = []
-    for route in mcp_app.routes:
-        if hasattr(route, 'endpoint') and hasattr(route.endpoint, '__name__'):
-            tools.append(route.endpoint.__name__)
+    tools = await mcp_app.list_tools()
     
     # Sort and display
-    for tool_name in sorted(set(tools)):
-        if not tool_name.startswith('_'):
-            print(f"  - {tool_name}")
+    for tool_name in sorted(tool.name for tool in tools):
+        print(f"  - {tool_name}")
     
     print(f"\nTotal: {len(tools)} tools")
+
+
+def create_http_app():
+    """Build the ASGI app that serves the MCP endpoint over HTTP.
+
+    A FastMCP instance is not itself an ASGI callable, so uvicorn must be
+    given the Starlette app produced by ``http_app()``.
+    """
+    return get_server().create_app().http_app(
+        path="/mcp",
+        transport="streamable-http",
+        stateless_http=True,
+        json_response=True,
+    )
 
 
 async def run_server(
@@ -99,19 +119,33 @@ async def run_server(
     """Run the MCP server using Uvicorn."""
     setup_logging(log_level.upper(), settings.LOG_FORMAT)
     
+    # uvicorn's LOG_LEVELS table is keyed by lowercase names.
+    uvicorn_log_level = log_level.lower()
+    
     logger.info(f"Starting UNHCR MCP Server on {host}:{port}")
     logger.info(f"API Base URL: {settings.get_api_base_url()}")
     logger.info(f"Environment: {settings.ENVIRONMENT}")
     
-    # Configure Uvicorn
-    config = uvicorn.Config(
-        app,
-        host=host,
-        port=port,
-        reload=reload,
-        log_level=log_level,
-        access_log=True,
-    )
+    # Configure Uvicorn. Reload mode needs an import string plus a factory,
+    # because the ASGI app cannot be pickled for the reloader's subprocess.
+    if reload:
+        config = uvicorn.Config(
+            "unhcr_rdf_mcp.main:create_http_app",
+            factory=True,
+            host=host,
+            port=port,
+            reload=True,
+            log_level=uvicorn_log_level,
+            access_log=True,
+        )
+    else:
+        config = uvicorn.Config(
+            create_http_app(),
+            host=host,
+            port=port,
+            log_level=uvicorn_log_level,
+            access_log=True,
+        )
     
     server = uvicorn.Server(config)
     
